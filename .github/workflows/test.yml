@@ -63,14 +63,16 @@ jobs:
       run: |
         python3 -m pytest --cov=./ --cov-report=xml
 
-    # Upload coverage data to Codecov
+    # Upload coverage data to Codecov. Without a CODECOV_TOKEN secret the upload
+    # is rejected ("not valid tokenless upload"), which would fail the whole job
+    # even though every test passed, so the upload is not allowed to do that.
     - name: Upload coverage reports to Codecov
       uses: codecov/codecov-action@v4.6.0
       env:
         CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
       with:
         file: ./coverage.xml
-        fail_ci_if_error: true
+        fail_ci_if_error: false
         flags: service
         name: codecov-umbrella
         verbose: true
