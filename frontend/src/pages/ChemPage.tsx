@@ -22,7 +22,7 @@ import FixRadicalsView from "../components/chem/FixRadicalsView";
 import PubChemLookupView from "../components/chem/PubChemLookupView";
 import DescriptorsView from "../components/chem/DescriptorsView";
 import NPlikenessView from "../components/chem/NPlikenessView";
-import TanimotoView from "../components/chem/TanimotoView";
+import SimilarityView from "../components/chem/SimilarityView";
 import StructureErrorView from "../components/chem/StructureErrorView";
 import AllFiltersView from "../components/chem/AllFiltersView";
 import CoconutPreProcessingView from "../components/chem/CoconutPreProcessingView";
@@ -106,10 +106,10 @@ const tools: SectionTool[] = [
   {
     id: "similarity",
     name: "Similarity",
-    description: "Compare structures with Tanimoto similarity.",
+    description: "Compare structures by fingerprint score or shared core.",
     category: "Comparison",
     icon: Fingerprint,
-    component: TanimotoView,
+    component: SimilarityView,
   },
   {
     id: "structureerror",

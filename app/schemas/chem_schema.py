@@ -210,6 +210,246 @@ class TanimotoSimilarityResponse(BaseModel):
     )
 
 
+class SimilarityResponse(BaseModel):
+    """Similarity of a pair of molecules under a chosen fingerprint and metric.
+
+    Properties:
+    - similarity (float): The similarity coefficient.
+    - metric (str): The coefficient that was applied.
+    - fingerprinter (str): The fingerprint the score was derived from.
+    - toolkit (str): The toolkit that generated the fingerprint.
+    - molecules (list[str]): The SMILES actually compared, after any resolution.
+    - warning (str | None): Set when the score is technically valid but not
+      meaningful, e.g. a fingerprint that matched no feature at all.
+    """
+
+    similarity: float = Field(
+        ...,
+        title="Similarity",
+        description=(
+            "The similarity coefficient. Bounded to [0, 1] for every metric "
+            "except mcconnaughey, which runs from -1 to 1."
+        ),
+    )
+    metric: str = Field(..., title="Metric", description="The coefficient applied.")
+    fingerprinter: str = Field(
+        ...,
+        title="Fingerprinter",
+        description="The fingerprint the score was derived from.",
+    )
+    toolkit: str = Field(
+        ...,
+        title="Toolkit",
+        description="The toolkit that generated the fingerprint.",
+    )
+    molecules: list[str] = Field(
+        ...,
+        title="Molecules",
+        description="The SMILES strings compared, after any name resolution.",
+    )
+    warning: str | None = Field(
+        default=None,
+        title="Warning",
+        description="Present when the score is valid but not meaningful.",
+    )
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "input": "CN1C=NC2=C1C(=O)N(C(=O)N2C)C,CC(=O)Oc1ccccc1C(=O)O",
+                    "message": "Success",
+                    "output": {
+                        "similarity": 0.16327,
+                        "metric": "dice",
+                        "fingerprinter": "ECFP",
+                        "toolkit": "rdkit",
+                        "molecules": [
+                            "CN1C=NC2=C1C(=O)N(C(=O)N2C)C",
+                            "CC(=O)Oc1ccccc1C(=O)O",
+                        ],
+                        "warning": None,
+                    },
+                },
+            ],
+        }
+    )
+
+
+class SimilarityMatrixResponse(BaseModel):
+    """All-against-all similarity matrix for three or more molecules.
+
+    Properties:
+    - similarity_matrix (list[list[float]]): The square matrix of scores.
+    - metric (str): The coefficient that was applied.
+    - fingerprinter (str): The fingerprint the scores were derived from.
+    - toolkit (str): The toolkit that generated the fingerprints.
+    - molecules (list[str]): The SMILES compared, in matrix row order.
+    - warning (str | None): Set when a score is valid but not meaningful.
+    """
+
+    similarity_matrix: list[list[float]] = Field(
+        ...,
+        title="Similarity Matrix",
+        description=(
+            "The square matrix of similarity scores. Row and column order "
+            "follows the molecules field."
+        ),
+    )
+    metric: str = Field(..., title="Metric", description="The coefficient applied.")
+    fingerprinter: str = Field(
+        ...,
+        title="Fingerprinter",
+        description="The fingerprint the scores were derived from.",
+    )
+    toolkit: str = Field(
+        ...,
+        title="Toolkit",
+        description="The toolkit that generated the fingerprints.",
+    )
+    molecules: list[str] = Field(
+        ...,
+        title="Molecules",
+        description="The SMILES strings compared, in matrix row order.",
+    )
+    warning: str | None = Field(
+        default=None,
+        title="Warning",
+        description="Present when a score is valid but not meaningful.",
+    )
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "input": "CCC,CC,CCC",
+                    "message": "Success",
+                    "output": {
+                        "similarity_matrix": [
+                            [1.0, 0.2, 1.0],
+                            [0.2, 1.0, 0.2],
+                            [1.0, 0.2, 1.0],
+                        ],
+                        "metric": "tanimoto",
+                        "fingerprinter": "ECFP",
+                        "toolkit": "rdkit",
+                        "molecules": ["CCC", "CC", "CCC"],
+                        "warning": None,
+                    },
+                },
+            ],
+        }
+    )
+
+
+class MCSMoleculeMatch(BaseModel):
+    """Where the maximum common substructure sits inside one input molecule.
+
+    Properties:
+    - smiles (str): Canonical SMILES of the molecule.
+    - num_atoms (int): Heavy atom count of the molecule.
+    - num_bonds (int): Bond count of the molecule.
+    - atom_indices (list[int]): 0-based atom indices of the shared core, ready
+      to pass to the depiction endpoints as atomIds.
+    - bond_indices (list[int]): 0-based bond indices of the shared core.
+    """
+
+    smiles: str = Field(..., title="SMILES", description="Canonical SMILES.")
+    num_atoms: int = Field(..., title="Atoms", description="Heavy atom count.")
+    num_bonds: int = Field(..., title="Bonds", description="Bond count.")
+    atom_indices: list[int] = Field(
+        ...,
+        title="Atom Indices",
+        description="0-based atom indices of the shared core.",
+    )
+    bond_indices: list[int] = Field(
+        ...,
+        title="Bond Indices",
+        description="0-based bond indices of the shared core.",
+    )
+
+
+class MCSResponse(BaseModel):
+    """The maximum common substructure shared by two or more molecules.
+
+    Properties:
+    - smarts (str): SMARTS pattern of the shared core, empty when there is none.
+    - num_atoms (int): Atom count of the shared core.
+    - num_bonds (int): Bond count of the shared core.
+    - canceled (bool): True when the search hit its timeout and the core
+      returned is the best one found so far rather than the proven maximum.
+    - atom_similarity (float): MCS-based Tanimoto over atom counts.
+    - bond_similarity (float): MCS-based Tanimoto over bond counts.
+    - molecules (list[MCSMoleculeMatch]): Per-input match, in input order.
+    """
+
+    smarts: str = Field(
+        ...,
+        title="SMARTS",
+        description="SMARTS pattern of the shared core, empty when there is none.",
+    )
+    num_atoms: int = Field(
+        ..., title="Atoms", description="Atom count of the shared core."
+    )
+    num_bonds: int = Field(
+        ..., title="Bonds", description="Bond count of the shared core."
+    )
+    canceled: bool = Field(
+        ...,
+        title="Canceled",
+        description=(
+            "True when the search hit its timeout, so the core returned is the "
+            "best found so far rather than the proven maximum."
+        ),
+    )
+    atom_similarity: float = Field(
+        ...,
+        title="Atom Similarity",
+        description=(
+            "MCS-based Tanimoto over atom counts: |MCS| / (sum of atom counts "
+            "- (n - 1) * |MCS|), which for a pair is |MCS| / (|A| + |B| - |MCS|)."
+        ),
+    )
+    bond_similarity: float = Field(
+        ...,
+        title="Bond Similarity",
+        description="The same coefficient computed over bond counts.",
+    )
+    molecules: list[MCSMoleculeMatch] = Field(
+        ...,
+        title="Molecules",
+        description="Per-input match of the shared core, in input order.",
+    )
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "input": "CN1C=NC2=C1C(=O)N(C(=O)N2C)C,CN1C(=O)N(C)c2nc[nH]c2C1=O",
+                    "message": "Success",
+                    "output": {
+                        "smarts": "[#6&!R]-&!@[#7]1:&@[#6](=&!@[#8&!R])...",
+                        "num_atoms": 13,
+                        "num_bonds": 14,
+                        "canceled": False,
+                        "atom_similarity": 0.92857,
+                        "bond_similarity": 0.93333,
+                        "molecules": [
+                            {
+                                "smiles": "Cn1c(=O)c2c(ncn2C)n(C)c1=O",
+                                "num_atoms": 14,
+                                "num_bonds": 15,
+                                "atom_indices": [13, 8, 9, 10, 11, 12, 4, 5, 6, 7],
+                                "bond_indices": [12, 8, 9, 10, 11, 13, 4, 5, 6],
+                            },
+                        ],
+                    },
+                },
+            ],
+        }
+    )
+
+
 class TanimotoMatrixResponse(BaseModel):
     """Response model for Tanimoto similarity matrix.
 

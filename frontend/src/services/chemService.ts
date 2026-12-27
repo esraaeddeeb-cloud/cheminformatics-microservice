@@ -11,6 +11,9 @@ import type {
   PubChemLookupResult,
   ResolveIdentifierResult,
   CoconutPreprocessingResult,
+  SimilarityResult,
+  SimilarityMatrixResult,
+  MCSResult,
 } from "../types/api";
 
 const CHEM_URL = "/chem";
@@ -128,6 +131,69 @@ const calculateTanimotoSimilarity = async (
     return response.data;
   } catch (error) {
     throw failed("Failed to calculate Tanimoto similarity", error);
+  }
+};
+
+/**
+ * Score similarity under a chosen fingerprint and coefficient. Generalises
+ * calculateTanimotoSimilarity: three or more molecules come back as a matrix.
+ */
+const calculateSimilarity = async (
+  smiles: string,
+  options: {
+    toolkit?: string;
+    fingerprinter?: string;
+    metric?: string;
+    nBits?: number;
+    radius?: number;
+    alpha?: number;
+    beta?: number;
+  } = {}
+): Promise<SimilarityResult | SimilarityMatrixResult> => {
+  const {
+    toolkit = "rdkit",
+    fingerprinter = "ECFP",
+    metric = "tanimoto",
+    nBits = 2048,
+    radius = 2,
+    alpha = 0.5,
+    beta = 0.5,
+  } = options;
+  try {
+    const response = await api.get<SimilarityResult | SimilarityMatrixResult>(
+      `${CHEM_URL}/similarity`,
+      { params: { smiles, toolkit, fingerprinter, metric, nBits, radius, alpha, beta } }
+    );
+    return response.data;
+  } catch (error) {
+    throw failed("Failed to calculate similarity", error);
+  }
+};
+
+/**
+ * Find the maximum common substructure shared by two or more molecules.
+ */
+const calculateMaximumCommonSubstructure = async (
+  smiles: string,
+  options: {
+    ringMatchesRingOnly?: boolean;
+    completeRingsOnly?: boolean;
+    timeout?: number;
+  } = {}
+): Promise<MCSResult> => {
+  const { ringMatchesRingOnly = true, completeRingsOnly = true, timeout = 10 } = options;
+  try {
+    const response = await api.get<MCSResult>(`${CHEM_URL}/mcs`, {
+      params: {
+        smiles,
+        ring_matches_ring_only: ringMatchesRingOnly,
+        complete_rings_only: completeRingsOnly,
+        timeout,
+      },
+    });
+    return response.data;
+  } catch (error) {
+    throw failed("Failed to find the maximum common substructure", error);
   }
 };
 
@@ -259,6 +325,8 @@ export {
   checkStructureErrors,
   calculateNPLikeness,
   calculateTanimotoSimilarity,
+  calculateSimilarity,
+  calculateMaximumCommonSubstructure,
   coconutPreprocessing,
   generateFunctionalGroups,
   generateStandardizedTautomer,
@@ -279,6 +347,8 @@ const chemService = {
   checkStructureErrors,
   calculateNPLikeness,
   calculateTanimotoSimilarity,
+  calculateSimilarity,
+  calculateMaximumCommonSubstructure,
   coconutPreprocessing,
   generateFunctionalGroups,
   generateStandardizedTautomer,

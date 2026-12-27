@@ -268,3 +268,61 @@ export interface RInChIFileResult {
   fileText: string;
   error: string;
 }
+
+/** Similarity coefficients /chem/similarity accepts. */
+export type SimilarityMetric =
+  | "tanimoto"
+  | "dice"
+  | "cosine"
+  | "sokal"
+  | "russel"
+  | "kulczynski"
+  | "mcconnaughey"
+  | "braunblanquet"
+  | "rogotgoldberg"
+  | "asymmetric"
+  | "allbit"
+  | "tversky";
+
+/** /chem/similarity for a pair of molecules. */
+export interface SimilarityResult {
+  similarity: number;
+  metric: string;
+  fingerprinter: string;
+  toolkit: string;
+  molecules: string[];
+  /** Set when the score is valid but not meaningful, e.g. an empty fingerprint. */
+  warning: string | null;
+}
+
+/** /chem/similarity for three or more molecules. */
+export interface SimilarityMatrixResult {
+  similarity_matrix: number[][];
+  metric: string;
+  fingerprinter: string;
+  toolkit: string;
+  molecules: string[];
+  warning: string | null;
+}
+
+/** Where the shared core sits inside one input molecule. */
+export interface MCSMoleculeMatch {
+  smiles: string;
+  num_atoms: number;
+  num_bonds: number;
+  /** 0-based atom indices, ready to pass to /depict/2D as atomIds. */
+  atom_indices: number[];
+  bond_indices: number[];
+}
+
+/** /chem/mcs: the maximum common substructure of two or more molecules. */
+export interface MCSResult {
+  smarts: string;
+  num_atoms: number;
+  num_bonds: number;
+  /** True when the search timed out before proving the core is the maximum. */
+  canceled: boolean;
+  atom_similarity: number;
+  bond_similarity: number;
+  molecules: MCSMoleculeMatch[];
+}
