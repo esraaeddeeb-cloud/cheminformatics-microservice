@@ -259,6 +259,7 @@ export const applyChemicalFilters = async (
     qedscore = "0-10",
     sascore = "0-10",
     nplikeness = "0-10",
+    resolve_names = false,
   } = filterOptions;
 
   try {
@@ -273,6 +274,7 @@ export const applyChemicalFilters = async (
         qedscore,
         sascore,
         nplikeness,
+        resolve_names,
       },
       headers: {
         "Content-Type": "text/plain",
@@ -302,6 +304,7 @@ export const applyChemicalFiltersDetailed = async (
     sascore = "0-10",
     nplikeness = "-5-5",
     filterOperator = "OR",
+    resolve_names = false,
   } = filterOptions;
 
   try {
@@ -317,6 +320,7 @@ export const applyChemicalFiltersDetailed = async (
         sascore,
         nplikeness,
         filterOperator,
+        resolve_names,
       },
       headers: {
         "Content-Type": "text/plain",

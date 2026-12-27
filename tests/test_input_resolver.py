@@ -14,6 +14,7 @@ from app.exception_handlers import IdentifierResolutionException
 from app.exception_handlers import ResolverUnavailableException
 from app.main import app
 from app.modules import input_resolver
+from app.modules.input_resolver import BatchResolutionBudget
 from app.modules.input_resolver import _resolve_cached
 from app.modules.input_resolver import resolve_identifier
 from app.modules.toolkits.helpers import resolve_input_smiles
@@ -599,3 +600,276 @@ class TestPubChemClientAdditions:
             assert client_obj.get_smiles_by_cid("2244") is None
             with pytest.raises(ConnectTimeout):
                 client_obj.get_smiles_by_cid("2244", raise_on_error=True)
+
+
+class TestBatchResolutionBudget:
+    """The limits that keep a list of names from holding a worker."""
+
+    def test_local_entries_are_not_counted(self, pubchem):
+        budget = BatchResolutionBudget(max_lookups=1)
+
+        assert budget.resolve(CAFFEINE_SMILES).resolved_from == "input"
+        assert budget.resolve("ethanol").resolved_from == "opsin"
+
+        assert budget.lookups == 0
+        assert budget.exhausted is False
+        pubchem.get_cids.assert_not_called()
+
+    def test_external_lookups_are_counted(self, pubchem):
+        pubchem.get_cids.return_value = ["2244"]
+        pubchem.get_smiles_by_cid.return_value = ASPIRIN_SMILES
+        budget = BatchResolutionBudget(max_lookups=2)
+
+        budget.resolve("Panadol")
+
+        assert budget.lookups == 1
+        assert budget.exhausted is False
+
+    def test_the_lookup_limit_stops_further_names(self, pubchem):
+        pubchem.get_cids.return_value = ["2244"]
+        pubchem.get_smiles_by_cid.return_value = ASPIRIN_SMILES
+        budget = BatchResolutionBudget(max_lookups=1)
+
+        budget.resolve("Panadol")
+        assert budget.exhausted is True
+
+        with pytest.raises(IdentifierResolutionException) as excinfo:
+            budget.resolve("Tylenol")
+
+        assert "lookups" in excinfo.value.reason
+        assert budget.limited is True
+        # The blocked entry must not have left the server.
+        assert pubchem.get_cids.call_count == 1
+
+    def test_the_time_budget_stops_further_names(self, pubchem):
+        pubchem.get_cids.return_value = ["2244"]
+        pubchem.get_smiles_by_cid.return_value = ASPIRIN_SMILES
+        budget = BatchResolutionBudget(max_lookups=10, budget=0.0)
+
+        budget.resolve("Panadol")
+
+        with pytest.raises(IdentifierResolutionException):
+            budget.resolve("Tylenol")
+
+        assert pubchem.get_cids.call_count == 1
+
+    def test_structures_still_resolve_after_the_limit(self, pubchem):
+        pubchem.get_cids.return_value = ["2244"]
+        pubchem.get_smiles_by_cid.return_value = ASPIRIN_SMILES
+        budget = BatchResolutionBudget(max_lookups=1)
+
+        budget.resolve("Panadol")
+
+        assert budget.resolve(CAFFEINE_SMILES).smiles == CAFFEINE_SMILES
+        assert budget.resolve("ethanol").resolved_from == "opsin"
+
+
+class TestBatchEndpointsWithResolveNames:
+    """Endpoints that take a list of inputs."""
+
+    @pytest.fixture
+    def named_compounds(self, pubchem):
+        """Answer PubChem for Panadol only; anything else is unknown."""
+        known = {"panadol": ("1983", "CC(=O)NC1=CC=C(C=C1)O")}
+
+        def get_cids(value, input_type=None, raise_on_error=False):
+            entry = known.get(value.strip().lower())
+            return [entry[0]] if entry else None
+
+        def get_smiles_by_cid(cid, raise_on_error=False):
+            for entry in known.values():
+                if entry[0] == cid:
+                    return entry[1]
+            return None
+
+        pubchem.get_cids.side_effect = get_cids
+        pubchem.get_smiles_by_cid.side_effect = get_smiles_by_cid
+        return pubchem
+
+    def test_multiple_descriptors_default_is_unchanged(self):
+        response = client.get(
+            "/latest/chem/descriptors/multiple",
+            params={"smiles": "Panadol,CCO"},
+        )
+        assert response.status_code == 422
+
+    def test_multiple_descriptors_accept_a_name(self, named_compounds):
+        response = client.get(
+            "/latest/chem/descriptors/multiple",
+            params={"smiles": "Panadol,CCO", "resolve_names": True},
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        # The keys stay the entries as they were sent.
+        assert sorted(body) == ["CCO", "Panadol"]
+        assert body["Panadol"]["molecular_weight"] == pytest.approx(151.16, abs=0.05)
+        assert "error" not in body["Panadol"]
+
+    def test_multiple_descriptors_report_one_unknown_entry(self, named_compounds):
+        response = client.get(
+            "/latest/chem/descriptors/multiple",
+            params={"smiles": "Panadol,Notacompound,CCO", "resolve_names": True},
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert "error" in body["Notacompound"]
+        # One unknown entry must not cost the other two.
+        assert body["Panadol"]["molecular_weight"] == pytest.approx(151.16, abs=0.05)
+        assert body["CCO"]["molecular_weight"] == pytest.approx(46.07, abs=0.05)
+
+    def test_all_filters_accepts_a_name(self, named_compounds):
+        response = client.post(
+            "/latest/chem/all_filters",
+            params={"resolve_names": True},
+            content="Panadol\nCCO",
+            headers={"Content-Type": "text/plain"},
+        )
+
+        assert response.status_code == 200
+        assert len(response.json()) == 2
+
+    def test_all_filters_reports_an_unknown_entry(self, named_compounds):
+        response = client.post(
+            "/latest/chem/all_filters",
+            params={"resolve_names": True},
+            content="Panadol\nNotacompound",
+            headers={"Content-Type": "text/plain"},
+        )
+
+        assert response.status_code == 200
+        lines = response.json()
+        assert any(line.startswith("Notacompound : ERROR: ") for line in lines)
+        assert any("could not be resolved" in line for line in lines)
+
+    def test_all_filters_reports_an_ambiguous_formula(self, pubchem):
+        pubchem.get_cids.return_value = ["2244", "962", "5793"]
+        pubchem.get_properties_by_cids.return_value = [
+            {"CID": 2244, "SMILES": ASPIRIN_SMILES, "Title": "Aspirin"},
+        ]
+
+        response = client.post(
+            "/latest/chem/all_filters",
+            params={"resolve_names": True},
+            content="C9H8O4",
+            headers={"Content-Type": "text/plain"},
+        )
+
+        assert response.status_code == 200
+        line = response.json()[0]
+        assert line.startswith("C9H8O4 : ERROR: ")
+        assert "matches at least 3 compounds" in line
+
+    def test_all_filters_detailed_keeps_the_original_input(self, named_compounds):
+        response = client.post(
+            "/latest/chem/all_filters_detailed",
+            params={"resolve_names": True},
+            content="Panadol",
+            headers={"Content-Type": "text/plain"},
+        )
+
+        assert response.status_code == 200
+        entry = response.json()["results"][0]
+        assert entry["input"] == "Panadol"
+        assert entry["smiles"] == "CC(=O)NC1=CC=C(C=C1)O"
+        assert entry["valid"] is True
+
+    def test_all_filters_detailed_reports_an_unknown_entry(self, named_compounds):
+        response = client.post(
+            "/latest/chem/all_filters_detailed",
+            params={"resolve_names": True},
+            content="Notacompound",
+            headers={"Content-Type": "text/plain"},
+        )
+
+        assert response.status_code == 200
+        entry = response.json()["results"][0]
+        assert entry["valid"] is False
+        assert "could not be resolved" in entry["error"]
+
+    def test_batch_convert_accepts_a_name(self, named_compounds):
+        response = client.post(
+            "/latest/convert/batch",
+            params={"output_format": "smiles", "resolve_names": True},
+            json={"inputs": [{"value": "Panadol"}, {"value": CAFFEINE_SMILES}]},
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["summary"] == {"total": 2, "successful": 2, "failed": 0}
+        assert body["results"][0]["output"] == "CC(=O)NC1=CC=C(C=C1)O"
+        assert body["results"][0]["input"]["input_format"] == "name"
+
+    def test_batch_convert_isolates_a_failing_entry(self, named_compounds):
+        response = client.post(
+            "/latest/convert/batch",
+            params={"output_format": "inchikey", "toolkit": "rdkit"},
+            json={
+                "inputs": [
+                    {"value": "Notacompound"},
+                    {"value": CAFFEINE_SMILES},
+                ]
+            },
+            headers={},
+        )
+        assert response.status_code == 200
+
+        response = client.post(
+            "/latest/convert/batch",
+            params={
+                "output_format": "inchikey",
+                "toolkit": "rdkit",
+                "resolve_names": True,
+            },
+            json={
+                "inputs": [
+                    {"value": "Notacompound"},
+                    {"value": CAFFEINE_SMILES},
+                ]
+            },
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["summary"] == {"total": 2, "successful": 1, "failed": 1}
+        assert body["results"][0]["success"] is False
+        assert "could not be resolved" in body["results"][0]["error"]
+        assert body["results"][1]["output"] == Chem.MolToInchiKey(
+            Chem.MolFromSmiles(CAFFEINE_SMILES)
+        )
+
+    def test_batch_convert_honours_an_explicit_format(self, named_compounds):
+        """An entry that names its format is never sent to the resolver."""
+        response = client.post(
+            "/latest/convert/batch",
+            params={"output_format": "smiles", "resolve_names": True},
+            json={
+                "inputs": [{"value": "ethanol", "input_format": "iupac"}],
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.json()["results"][0]["success"] is True
+        named_compounds.get_cids.assert_not_called()
+
+    def test_batch_convert_default_is_unchanged(self, named_compounds):
+        response = client.post(
+            "/latest/convert/batch",
+            params={"output_format": "smiles"},
+            json={"inputs": [{"value": "Panadol"}]},
+        )
+
+        assert response.status_code == 200
+        assert response.json()["summary"]["failed"] == 1
+        named_compounds.get_cids.assert_not_called()
+
+    def test_a_batch_does_not_set_the_resolution_headers(self, named_compounds):
+        """One header cannot describe a list of resolutions, so none is sent."""
+        response = client.get(
+            "/latest/chem/descriptors/multiple",
+            params={"smiles": "Panadol,CCO", "resolve_names": True},
+        )
+
+        assert response.status_code == 200
+        assert not [h for h in response.headers if h.lower().startswith("x-resolved")]
