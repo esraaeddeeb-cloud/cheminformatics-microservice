@@ -15,3 +15,10 @@ Tools developed based on cheminformatics toolkits but not packaged with the orig
       src="https://dev.api.naturalproducts.net/latest/docs#/tools">
   </iframe>
 </div>
+
+## Unified input
+
+Endpoints taking a `smiles` parameter also accept a trade or common name, a
+molecular formula, a CAS number, a PubChem CID or an InChIKey when
+`resolve_names=true` is passed (default `false`). See
+[Unified input](./chem.md#unified-input-names-formulas-and-other-identifiers).
