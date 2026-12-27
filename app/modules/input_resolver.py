@@ -61,6 +61,11 @@ _PUBCHEM_TYPE_NAMES = {
 # describes thousands of different molecules.
 _AMBIGUOUS_TYPES = frozenset({"formula"})
 
+# Types a chemical name can be mistaken for: "PANADOL" in capitals reads as a
+# molecular formula. Such a lookup falls back to a name search when it finds
+# nothing.
+_FORMULA_LOOKALIKES = frozenset({"formula"})
+
 _resolver_client = PubChemClient(
     timeout=RESOLVER_TIMEOUT,
     max_retries=RESOLVER_MAX_RETRIES,
@@ -168,6 +173,12 @@ def _request_failure(value: str, input_type: str, exc: RequestException) -> Exce
     return ResolverUnavailableException(identifier=value)
 
 
+def _is_not_found(exc: RequestException) -> bool:
+    """Return True when PubChem answered "no such compound" (404)."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    return isinstance(exc, HTTPError) and status == 404
+
+
 def _parses_as_molecule(smiles: str) -> bool:
     """Return True when RDKit can read *smiles*."""
     from rdkit import Chem
@@ -221,7 +232,23 @@ def _resolve_via_pubchem(value: str) -> ResolvedIdentifier:
     try:
         cids = _resolver_client.get_cids(value, detected, raise_on_error=True)
     except RequestException as exc:
-        raise _request_failure(value, input_type, exc) from exc
+        if not _is_not_found(exc) or input_type not in _FORMULA_LOOKALIKES:
+            raise _request_failure(value, input_type, exc) from exc
+        cids = None
+
+    # A name written in capitals ("PANADOL", "ASPIRIN") matches the molecular
+    # formula pattern, so the formula search runs and finds nothing. Try it as
+    # a name before giving up, which costs one request and only in the case
+    # that would otherwise have failed.
+    if not cids and input_type in _FORMULA_LOOKALIKES:
+        try:
+            cids = _resolver_client.get_cids(value, "name", raise_on_error=True)
+        except RequestException as exc:
+            if not _is_not_found(exc):
+                raise _request_failure(value, input_type, exc) from exc
+            cids = None
+        if cids:
+            input_type = "name"
 
     if not cids:
         raise IdentifierResolutionException(
