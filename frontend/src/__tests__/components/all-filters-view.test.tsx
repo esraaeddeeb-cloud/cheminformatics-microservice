@@ -64,6 +64,34 @@ describe("AllFiltersView (bento)", () => {
     expect(within(results).getByRole("button", { name: /Download/ })).toBeInTheDocument();
   });
 
+  it("sends resolve_names off by default", async () => {
+    vi.mocked(api.post).mockClear();
+    renderView();
+    fireEvent.change(screen.getByLabelText(/Molecule list/), { target: { value: "CCO" } });
+    fireEvent.click(screen.getByRole("button", { name: /Apply filters/i }));
+    await screen.findByRole("region", { name: "Filter results" });
+    const params = vi.mocked(api.post).mock.calls[0]?.[2]?.params as
+      Record<string, unknown> | undefined;
+    expect(params?.resolve_names).toBe(false);
+  });
+
+  it("accepts names and formulas when the input switch is on", async () => {
+    vi.mocked(api.post).mockClear();
+    renderView();
+    const options = screen.getByRole("region", { name: "Options" });
+    fireEvent.click(within(options).getByRole("switch", { name: /Accept names and formulas/i }));
+
+    expect(screen.getByLabelText(/Molecule list \(SMILES or names\)/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Molecule list/), { target: { value: "Panadol" } });
+    fireEvent.click(screen.getByRole("button", { name: /Apply filters/i }));
+    await screen.findByRole("region", { name: "Filter results" });
+
+    const calls = vi.mocked(api.post).mock.calls;
+    const params = calls[calls.length - 1]?.[2]?.params as Record<string, unknown> | undefined;
+    expect(params?.resolve_names).toBe(true);
+  });
+
   it("shows the detailed breakdown when detailed mode is on", async () => {
     renderView();
     fireEvent.click(screen.getByRole("switch", { name: /detailed violation/i }));

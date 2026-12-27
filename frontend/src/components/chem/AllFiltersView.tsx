@@ -128,6 +128,7 @@ const AllFiltersView = () => {
   const [detailedResults, setDetailedResults] = useState<DetailedResults | null>(null);
   const [showDetailedView, setShowDetailedView] = useState(false);
   const [filterOperator, setFilterOperator] = useState<Operator>("OR");
+  const [resolveNames, setResolveNames] = useState(false);
   const [ran, setRan] = useState(false);
   const { addRecentMolecule } = useAppContext();
 
@@ -168,6 +169,7 @@ const AllFiltersView = () => {
       const apiParams = {
         ...optionsForApi,
         filterOperator: overrideOperator || filterOperator,
+        resolve_names: resolveNames,
       };
 
       console.log("Applying filters with parameters:", apiParams);
@@ -322,7 +324,7 @@ const AllFiltersView = () => {
           <form onSubmit={applyFilters} className="pc-tool-form">
             <div className="grid gap-2">
               <label htmlFor="smilesInputArea" className="pc-lbl">
-                Molecule list (SMILES)
+                {resolveNames ? "Molecule list (SMILES or names)" : "Molecule list (SMILES)"}
               </label>
               <textarea
                 id="smilesInputArea"
@@ -330,7 +332,11 @@ const AllFiltersView = () => {
                 rows={6}
                 value={smilesInput}
                 onChange={(e) => setSmilesInput(e.target.value)}
-                placeholder="Enter SMILES strings, one per line or separated by space/comma/semicolon..."
+                placeholder={
+                  resolveNames
+                    ? "Enter SMILES, names or molecular formulas, one per line..."
+                    : "Enter SMILES strings, one per line or separated by space/comma/semicolon..."
+                }
                 spellCheck={false}
                 autoComplete="off"
                 required
@@ -338,6 +344,9 @@ const AllFiltersView = () => {
               />
               <p className="pc-note">
                 One or more SMILES, separated by new lines, spaces, commas or semicolons.
+                {resolveNames
+                  ? " Trade names, common names and molecular formulas are accepted too, one per line."
+                  : ""}
               </p>
             </div>
             <div className="pc-row pc-actions">
@@ -424,6 +433,13 @@ const AllFiltersView = () => {
               onChange={setShowDetailedView}
               label="Show detailed violation information"
               hint="Property values and PAINS substructure details"
+            />
+            <span className="pc-lbl">Input</span>
+            <Switch
+              checked={resolveNames}
+              onChange={setResolveNames}
+              label="Accept names and formulas"
+              hint="Looks each entry up in PubChem when it is not a structure; up to 25 per list"
             />
           </div>
         </div>
