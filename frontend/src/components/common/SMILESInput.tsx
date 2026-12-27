@@ -124,9 +124,7 @@ const CandidatePicker = ({ result, onClose, onPick }: CandidatePickerProps) => {
   if (!result) return null;
   // The API caps the identifiers it fetches at ten, so a full list is a lower bound.
   const matches =
-    result.total_matches >= 10
-      ? `more than 10 compounds`
-      : `${result.total_matches} compounds`;
+    result.total_matches >= 10 ? `more than 10 compounds` : `${result.total_matches} compounds`;
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
@@ -365,7 +363,12 @@ const SMILESInput = ({
           {resolved.pubchem_link && (
             <>
               {" · "}
-              <a href={resolved.pubchem_link} target="_blank" rel="noreferrer" className="text-link">
+              <a
+                href={resolved.pubchem_link}
+                target="_blank"
+                rel="noreferrer"
+                className="text-link"
+              >
                 CID {resolved.cid}
               </a>
             </>
