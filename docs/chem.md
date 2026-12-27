@@ -29,6 +29,13 @@ Resolution order: structure formats (SMILES, InChI, SELFIES, molblock, XYZ) →
 PUG REST for everything else. Only the last step leaves the server, and only
 when the earlier steps fail.
 
+Names written in capitals are handled too. `PANADOL` matches the pattern of a
+molecular formula, so PubChem is first asked for that formula; when no compound
+has it, the identifier is looked up again as a name before the request is
+reported as a failure. `panadol`, `Panadol` and `PANADOL` therefore all resolve
+to the same compound. Case is never changed inside a SMILES string, where it
+carries meaning (aromaticity and element symbols).
+
 ```bash
 # Descriptors from a trade name
 curl "https://dev.api.naturalproducts.net/latest/chem/descriptors?smiles=Panadol&resolve_names=true"
