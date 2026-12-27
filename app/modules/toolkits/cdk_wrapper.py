@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 from typing import List
+from typing import Tuple
 from typing import Union
 
 import pystow
@@ -443,6 +444,83 @@ def get_tanimoto_similarity_ECFP_CDK(
         return "{:.5f}".format(float(str(Similarity)))
     else:
         return "Check the SMILES string for errors"
+
+
+def get_cdk_fingerprint_bits(
+    molecule: any,
+    fingerprinter: str = "PubChem",
+    ECFP: int = 2,
+    bitset_len: int = 2048,
+) -> Tuple[List[int], int]:
+    """Return the indices of the bits a CDK fingerprint sets for a molecule.
+
+    Exposing the raw bits lets the similarity endpoints apply any of RDKit's
+    similarity coefficients to a CDK fingerprint, instead of being limited to
+    the single Tanimoto coefficient that ``org.openscience.cdk.similarity``
+    offers. The Tanimoto value computed from these bits is identical to the one
+    ``Tanimoto.calculate`` returns, which ``tests/test_similarity.py`` asserts.
+
+    Note that the PubChem fingerprinter needs atom types, explicit hydrogens
+    and aromaticity on the container, so this function mutates *molecule* in
+    the same way :func:`get_tanimoto_similarity_PubChem_CDK` does.
+
+    Args:
+        molecule (IAtomContainer): Molecule given by the user.
+        fingerprinter (str, optional): "PubChem" or "ECFP". Defaults to "PubChem".
+        ECFP (int, optional): The ECFP version to use (2, 4 or 6). Defaults to 2.
+        bitset_len (int, optional): The length of the bitset, ECFP only.
+
+    Returns:
+        tuple[list[int], int]: The set bit indices and the fingerprint length.
+
+    Raises:
+        ValueError: If an unsupported fingerprinter or ECFP version is given.
+    """
+    if molecule is None:
+        raise ValueError("Check the SMILES string for errors")
+
+    SCOB = JClass(cdk_base + ".silent.SilentChemObjectBuilder")
+
+    if fingerprinter == "PubChem":
+        PubchemFingerprinter = JClass(cdk_base + ".fingerprint.PubchemFingerprinter")(
+            SCOB.getInstance(),
+        )
+        CDKHydrogenAdder = JClass(cdk_base + ".tools.CDKHydrogenAdder").getInstance(
+            SCOB.getInstance(),
+        )
+        AtomContainerManipulator = JClass(
+            cdk_base + ".tools.manipulator.AtomContainerManipulator",
+        )
+        Cycles = JClass(cdk_base + ".graph.Cycles")
+        ElectronDonation = JClass(cdk_base + ".aromaticity.ElectronDonation")
+        Aromaticity = JClass(cdk_base + ".aromaticity.Aromaticity")(
+            ElectronDonation.cdk(),
+            Cycles.cdkAromaticSet(),
+        )
+        AtomContainerManipulator.percieveAtomTypesAndConfigureAtoms(molecule)
+        CDKHydrogenAdder.addImplicitHydrogens(molecule)
+        AtomContainerManipulator.convertImplicitToExplicitHydrogens(molecule)
+        Aromaticity.apply(molecule)
+        fingerprint = PubchemFingerprinter.getBitFingerprint(molecule)
+    elif fingerprinter == "ECFP":
+        CircularFingerprinter = JClass(cdk_base + ".fingerprint.CircularFingerprinter")
+        ecfp_classes = {
+            2: CircularFingerprinter().CLASS_ECFP2,
+            4: CircularFingerprinter().CLASS_ECFP4,
+            6: CircularFingerprinter().CLASS_ECFP6,
+        }
+        if ECFP not in ecfp_classes:
+            raise ValueError("only ECFP 2/4/6 allowed")
+        fingerprint = CircularFingerprinter(
+            ecfp_classes[ECFP],
+            bitset_len,
+        ).getBitFingerprint(molecule)
+    else:
+        raise ValueError(
+            "Unsupported fingerprinter. Currently, only 'PubChem' and 'ECFP' is supported.",
+        )
+
+    return [int(bit) for bit in fingerprint.getSetbits()], int(fingerprint.size())
 
 
 def get_tanimoto_similarity_CDK(

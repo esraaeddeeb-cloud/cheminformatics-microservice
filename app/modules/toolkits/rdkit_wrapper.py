@@ -228,34 +228,16 @@ def get_tanimoto_similarity_rdkit(
         - MAPC (MinHashed Atom-Pair Fingerprint Chiral): https://github.com/reymond-group/mapchiral
     """
     if mol1 and mol2:
-        if fingerprinter == "ECFP":
-            # Generate Morgan fingerprints for each molecule
-            morgan_fps = rdFingerprintGenerator.GetMorganGenerator(
-                radius, fpSize=nBits, includeChirality=True
-            )
-            fp1 = morgan_fps.GetFingerprint(mol1)
-            fp2 = morgan_fps.GetFingerprint(mol2)
-        elif fingerprinter == "RDKit":
-            # Generate RDKit fingerprints for each molecule
-            rdkgen = rdFingerprintGenerator.GetRDKitFPGenerator(fpSize=nBits)
-            fp1 = rdkgen.GetFingerprint(mol1)
-            fp2 = rdkgen.GetFingerprint(mol2)
-        elif fingerprinter == "Atompairs":
-            # Generate Atompairs fingerprints for each molecule
-            apgen = rdFingerprintGenerator.GetAtomPairGenerator(fpSize=nBits)
-            fp1 = apgen.GetFingerprint(mol1)
-            fp2 = apgen.GetFingerprint(mol2)
-        elif fingerprinter == "MACCS":
-            # Generate MACCSkeys for each molecule
-            fp1 = MACCSkeys.GenMACCSKeys(mol1)
-            fp2 = MACCSkeys.GenMACCSKeys(mol2)
-        elif fingerprinter == "MAPC":
+        if fingerprinter == "MAPC":
             # Generate MAPC for each molecule
             fp1 = encode(mol1, max_radius=radius, n_permutations=nBits, mapping=False)
             fp2 = encode(mol2, max_radius=radius, n_permutations=nBits, mapping=False)
             similarity = jaccard_similarity(fp1, fp2)
             return similarity
-        else:
+        try:
+            fp1 = get_rdkit_fingerprint(mol1, fingerprinter, radius, nBits)
+            fp2 = get_rdkit_fingerprint(mol2, fingerprinter, radius, nBits)
+        except ValueError:
             return "Unsupported fingerprinter!"
 
         # Calculate the Tanimoto similarity between the fingerprints
@@ -264,6 +246,81 @@ def get_tanimoto_similarity_rdkit(
         return similarity
     else:
         return "Check SMILES strings for Errors"
+
+
+def get_rdkit_fingerprint(
+    molecule: any,
+    fingerprinter: str = "ECFP",
+    radius: int = 2,
+    nBits: int = 2048,
+):
+    """Generate a bit-vector fingerprint for a molecule using RDKit.
+
+    This is the single place where the platform builds RDKit fingerprints, so
+    that every similarity endpoint derives its score from the same bits.
+
+    Args:
+        molecule (Chem.Mol): RDKit molecule object.
+        fingerprinter (str, optional): One of "ECFP", "RDKit", "Atompairs",
+            "MACCS", "FeatMorgan" or "Pharm2D". Defaults to "ECFP".
+        radius (int, optional): Atom-environment radius, used by "ECFP" and
+            "FeatMorgan" only. Defaults to 2.
+        nBits (int, optional): Fingerprint length. Ignored by "MACCS" (167 keys)
+            and "Pharm2D" (39,972 bits fixed by the Gobbi feature factory).
+            Defaults to 2048.
+
+    Returns:
+        ExplicitBitVect or SparseBitVect: The fingerprint. "Pharm2D" returns a
+        SparseBitVect; every other option returns an ExplicitBitVect.
+
+    Raises:
+        ValueError: If *fingerprinter* is not one of the supported options.
+
+    Note:
+        - "FeatMorgan" is FCFP: the same circular fingerprint as ECFP, but atoms
+          are typed by pharmacophoric role (donor, acceptor, aromatic, halogen,
+          basic, acidic) instead of element identity, so it scores two molecules
+          as similar when they carry the same features on a different scaffold.
+        - "Pharm2D" uses the Gobbi 2D pharmacophore factory: it encodes feature
+          triplets and their topological distances. Cost grows steeply with the
+          atom count (about 2 ms for caffeine, 100 ms for a 60-atom peptide and
+          230 ms for cyclosporine on one core).
+    """
+    if fingerprinter == "ECFP":
+        # Generate Morgan fingerprints for each molecule
+        morgan_fps = rdFingerprintGenerator.GetMorganGenerator(
+            radius, fpSize=nBits, includeChirality=True
+        )
+        return morgan_fps.GetFingerprint(molecule)
+    elif fingerprinter == "RDKit":
+        # Generate RDKit fingerprints for each molecule
+        rdkgen = rdFingerprintGenerator.GetRDKitFPGenerator(fpSize=nBits)
+        return rdkgen.GetFingerprint(molecule)
+    elif fingerprinter == "Atompairs":
+        # Generate Atompairs fingerprints for each molecule
+        apgen = rdFingerprintGenerator.GetAtomPairGenerator(fpSize=nBits)
+        return apgen.GetFingerprint(molecule)
+    elif fingerprinter == "MACCS":
+        # Generate MACCSkeys for each molecule
+        return MACCSkeys.GenMACCSKeys(molecule)
+    elif fingerprinter == "FeatMorgan":
+        # FCFP: circular fingerprint over pharmacophoric atom types
+        feature_invariants = rdFingerprintGenerator.GetMorganFeatureAtomInvGen()
+        fcfp_gen = rdFingerprintGenerator.GetMorganGenerator(
+            radius,
+            fpSize=nBits,
+            includeChirality=True,
+            atomInvariantsGenerator=feature_invariants,
+        )
+        return fcfp_gen.GetFingerprint(molecule)
+    elif fingerprinter == "Pharm2D":
+        # Imported here: building the Gobbi signature factory costs ~200 ms,
+        # which should not be paid on application start-up.
+        from rdkit.Chem.Pharm2D import Generate
+        from rdkit.Chem.Pharm2D import Gobbi_Pharm2D
+
+        return Generate.Gen2DFingerprint(molecule, Gobbi_Pharm2D.factory)
+    raise ValueError(f"Unsupported fingerprinter: {fingerprinter}")
 
 
 def get_rdkit_HOSE_codes(molecule: any, noOfSpheres: int) -> List[str]:
@@ -1020,8 +1077,7 @@ def ensure_2d(mol: Chem.Mol) -> Chem.Mol:
     if not conf.Is3D():
         return mol
     all_z_near_zero = all(
-        abs(conf.GetAtomPosition(i).z) < 0.5
-        for i in range(mol.GetNumAtoms())
+        abs(conf.GetAtomPosition(i).z) < 0.5 for i in range(mol.GetNumAtoms())
     )
     if all_z_near_zero:
         for i in range(mol.GetNumAtoms()):

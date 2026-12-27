@@ -32,6 +32,10 @@ from app.modules.coconut.descriptors import get_COCONUT_descriptors
 from app.modules.coconut.preprocess import get_COCONUT_preprocessing
 from app.modules.fix_radicals import fixradicals
 from app.modules.npscorer import get_np_score
+from app.modules.similarity import get_maximum_common_substructure
+from app.modules.similarity import get_similarity_matrix
+from app.modules.similarity import get_similarity_pair
+from app.modules.similarity import SimilarityError
 from app.modules.toolkits.cdk_wrapper import get_CDK_HOSE_codes
 from app.modules.toolkits.cdk_wrapper import get_tanimoto_similarity_CDK
 from app.exception_handlers import AmbiguousIdentifierException
@@ -72,7 +76,10 @@ from app.schemas.chem_schema import GenerateHOSECodeResponse
 from app.schemas.chem_schema import GenerateMultipleDescriptorsResponse
 from app.schemas.chem_schema import GenerateStandardizeResponse
 from app.schemas.chem_schema import GenerateStereoisomersResponse
+from app.schemas.chem_schema import MCSResponse
 from app.schemas.chem_schema import NPlikelinessScoreResponse
+from app.schemas.chem_schema import SimilarityMatrixResponse
+from app.schemas.chem_schema import SimilarityResponse
 from app.schemas.chem_schema import TanimotoMatrixResponse
 from app.schemas.chem_schema import TanimotoSimilarityResponse
 from app.schemas.chem_schema import StandarizedTautomerResponse
@@ -802,6 +809,319 @@ def tanimoto_similarity(
                 detail="Error reading SMILES string, please check again.",
             )
     else:
+        raise HTTPException(
+            status_code=422,
+            detail="Error reading SMILES string, please check again.",
+        )
+
+
+@router.get(
+    "/similarity",
+    summary="Scores molecular similarity under a chosen fingerprint and coefficient",
+    responses={
+        200: {
+            "description": "Successful response",
+            "model": Union[SimilarityResponse, SimilarityMatrixResponse],
+        },
+        400: {"description": "Bad Request", "model": BadRequestModel},
+        404: {"description": "Not Found", "model": NotFoundModel},
+        422: {"description": "Unprocessable Entity", "model": ErrorResponse},
+    },
+)
+def molecular_similarity(
+    smiles: str = Query(
+        title="SMILES",
+        max_length=5000,
+        description="Comma-separated SMILES representations of two or more molecules",
+        openapi_examples={
+            "example1": {
+                "summary": "Example: Caffeine, Aspirin",
+                "value": "CN1C=NC2=C1C(=O)N(C(=O)N2C)C,CC(=O)Oc1ccccc1C(=O)O",
+            },
+            "example2": {
+                "summary": "Example: three molecules (matrix)",
+                "value": "CCO,CCN,CCC",
+            },
+        },
+    ),
+    toolkit: Literal["cdk", "rdkit"] = Query(
+        default="rdkit",
+        description="Cheminformatics toolkit used in the backend",
+    ),
+    fingerprinter: Literal[
+        "ECFP",
+        "RDKit",
+        "Atompairs",
+        "MACCS",
+        "FeatMorgan",
+        "Pharm2D",
+        "MAPC",
+        "PubChem",
+    ] = Query(
+        "ECFP",
+        description=(
+            "Fingerprint to derive the score from. RDKit offers ECFP, RDKit, "
+            "Atompairs, MACCS, FeatMorgan, Pharm2D and MAPC; CDK offers ECFP "
+            "and PubChem. FeatMorgan (FCFP) types atoms by pharmacophoric role "
+            "instead of element, and Pharm2D encodes pharmacophore feature "
+            "triplets, so both score molecules as similar when they share "
+            "function on a different scaffold."
+        ),
+    ),
+    metric: Literal[
+        "tanimoto",
+        "dice",
+        "cosine",
+        "sokal",
+        "russel",
+        "kulczynski",
+        "mcconnaughey",
+        "braunblanquet",
+        "rogotgoldberg",
+        "asymmetric",
+        "allbit",
+        "tversky",
+    ] = Query(
+        "tanimoto",
+        description=(
+            "Similarity coefficient. All are bounded to [0, 1] except "
+            "mcconnaughey, which runs from -1 to 1. Only tanimoto is available "
+            "for the MAPC fingerprint."
+        ),
+    ),
+    nBits: Optional[int] = Query(
+        2048,
+        title="nBits size",
+        description=(
+            "The number of bits for fingerprint vectors. Ignored for MACCS "
+            "(167 keys), PubChem (881 keys) and Pharm2D (fixed by the Gobbi "
+            "feature factory)."
+        ),
+    ),
+    radius: Optional[int] = Query(
+        2,
+        title="radius size",
+        description=(
+            "Atom-environment radius for ECFP and FeatMorgan, and the number of "
+            "permutations' radius for MAPC. For CDK only 2, 4 and 6 are allowed."
+        ),
+    ),
+    alpha: float = Query(
+        0.5,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Tversky weight on the first molecule's features. Ignored by every "
+            "other metric. With alpha = beta = 0.5 Tversky reduces to Dice."
+        ),
+    ),
+    beta: float = Query(
+        0.5,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Tversky weight on the second molecule's features. Ignored by every "
+            "other metric."
+        ),
+    ),
+    auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
+):
+    """Score the similarity of two or more molecules.
+
+    This endpoint generalises ``/chem/tanimoto``, which is fixed to the Tanimoto
+    coefficient and returns a bare number or an HTML table. Here the coefficient
+    and the fingerprint are both selectable, the response is always JSON, and a
+    matrix of three or more molecules is scored with the same coefficient as a
+    pair. ``/chem/tanimoto`` is unchanged and remains available.
+
+    Parameters:
+    - **smiles**: required (query): Comma-separated SMILES of two or more molecules.
+    - **toolkit**: optional (query): "rdkit" (default) or "cdk".
+    - **fingerprinter**: optional (query): Fingerprint to use. Defaults to "ECFP".
+    - **metric**: optional (query): Similarity coefficient. Defaults to "tanimoto".
+    - **nBits**: optional (query): Fingerprint length. Defaults to 2048.
+    - **radius**: optional (query): Atom-environment radius. Defaults to 2.
+    - **alpha**, **beta**: optional (query): Tversky weights. Default to 0.5.
+    - **auto_detect**: optional (query): Detect each entry's input format.
+    - **resolve_names**: optional (query): Resolve names and formulas via PubChem.
+
+    Returns:
+        SimilarityResponse for two molecules, SimilarityMatrixResponse for three
+        or more.
+
+    Raises:
+        HTTPException: 422 when fewer than two molecules are given, when a SMILES
+            cannot be read, or when the toolkit, fingerprint and metric cannot be
+            combined.
+    """
+    molecules = [entry.strip() for entry in smiles.split(",") if entry.strip()]
+
+    if resolve_names or auto_detect:
+        # Resolved up front so that an unresolvable name keeps its own error
+        # message instead of "Error reading SMILES string".
+        molecules = [
+            resolve_input_smiles(molecule, auto_detect, resolve_names)
+            for molecule in molecules
+        ]
+
+    if len(molecules) < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="At least two molecules are required.",
+        )
+
+    parsed = [parse_input(molecule, toolkit, False) for molecule in molecules]
+
+    try:
+        if len(parsed) == 2:
+            similarity, warning = get_similarity_pair(
+                parsed[0],
+                parsed[1],
+                toolkit=toolkit,
+                fingerprinter=fingerprinter,
+                metric=metric,
+                radius=radius,
+                nBits=nBits,
+                alpha=alpha,
+                beta=beta,
+            )
+            return {
+                "similarity": similarity,
+                "metric": metric,
+                "fingerprinter": fingerprinter,
+                "toolkit": toolkit,
+                "molecules": molecules,
+                "warning": warning,
+            }
+        matrix, warning = get_similarity_matrix(
+            parsed,
+            toolkit=toolkit,
+            fingerprinter=fingerprinter,
+            metric=metric,
+            radius=radius,
+            nBits=nBits,
+            alpha=alpha,
+            beta=beta,
+        )
+        return {
+            "similarity_matrix": matrix,
+            "metric": metric,
+            "fingerprinter": fingerprinter,
+            "toolkit": toolkit,
+            "molecules": molecules,
+            "warning": warning,
+        }
+    except SimilarityError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+    except Exception:
+        logger.exception("Error computing molecular similarity")
+        raise HTTPException(
+            status_code=422,
+            detail="Error reading SMILES string, please check again.",
+        )
+
+
+@router.get(
+    "/mcs",
+    summary="Finds the maximum common substructure shared by two or more molecules",
+    responses={
+        200: {"description": "Successful response", "model": MCSResponse},
+        400: {"description": "Bad Request", "model": BadRequestModel},
+        404: {"description": "Not Found", "model": NotFoundModel},
+        422: {"description": "Unprocessable Entity", "model": ErrorResponse},
+    },
+)
+def maximum_common_substructure(
+    smiles: str = Query(
+        title="SMILES",
+        max_length=5000,
+        description="Comma-separated SMILES representations of two or more molecules",
+        openapi_examples={
+            "example1": {
+                "summary": "Example: Caffeine, Theophylline",
+                "value": "CN1C=NC2=C1C(=O)N(C(=O)N2C)C,CN1C(=O)N(C)c2nc[nH]c2C1=O",
+            },
+            "example2": {
+                "summary": "Example: Aspirin, Paracetamol",
+                "value": "CC(=O)Oc1ccccc1C(=O)O,CC(=O)Nc1ccc(O)cc1",
+            },
+        },
+    ),
+    ring_matches_ring_only: bool = Query(
+        True,
+        description="Only match a ring atom to another ring atom.",
+    ),
+    complete_rings_only: bool = Query(
+        True,
+        description=(
+            "Never return a partial ring, which keeps the shared core "
+            "chemically meaningful. Implies ring_matches_ring_only."
+        ),
+    ),
+    timeout: int = Query(
+        10,
+        ge=1,
+        le=60,
+        description=(
+            "Seconds before the search gives up and returns the best core found "
+            "so far, with canceled set to true. Drug-sized pairs finish in a few "
+            "milliseconds; large flexible molecules are the slow case."
+        ),
+    ),
+    auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
+):
+    """Find the substructure that two or more molecules have in common.
+
+    Unlike a fingerprint score, the result is the shared core itself: a SMARTS
+    pattern plus the atom and bond indices it matches in every input, which the
+    depiction endpoints accept as ``highlight`` and ``atomIds`` to draw it.
+    This runs on RDKit only.
+
+    Parameters:
+    - **smiles**: required (query): Comma-separated SMILES of two or more molecules.
+    - **ring_matches_ring_only**: optional (query): Defaults to true.
+    - **complete_rings_only**: optional (query): Defaults to true.
+    - **timeout**: optional (query): Search timeout in seconds. Defaults to 10.
+    - **auto_detect**: optional (query): Detect each entry's input format.
+    - **resolve_names**: optional (query): Resolve names and formulas via PubChem.
+
+    Returns:
+        MCSResponse: The shared core, its size, the MCS-based similarity
+        coefficients and the per-molecule match.
+
+    Raises:
+        HTTPException: 422 when fewer than two molecules are given or a SMILES
+            cannot be read.
+    """
+    molecules = [entry.strip() for entry in smiles.split(",") if entry.strip()]
+
+    if resolve_names or auto_detect:
+        molecules = [
+            resolve_input_smiles(molecule, auto_detect, resolve_names)
+            for molecule in molecules
+        ]
+
+    if len(molecules) < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="At least two molecules are required.",
+        )
+
+    parsed = [parse_input(molecule, "rdkit", False) for molecule in molecules]
+
+    try:
+        return get_maximum_common_substructure(
+            parsed,
+            ring_matches_ring_only=ring_matches_ring_only,
+            complete_rings_only=complete_rings_only,
+            timeout=timeout,
+        )
+    except SimilarityError as error:
+        raise HTTPException(status_code=422, detail=str(error))
+    except Exception:
+        logger.exception("Error computing the maximum common substructure")
         raise HTTPException(
             status_code=422,
             detail="Error reading SMILES string, please check again.",
