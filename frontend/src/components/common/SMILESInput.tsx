@@ -2,10 +2,13 @@
 import { useState, useRef } from "react";
 // Import necessary icons
 import { useAppContext } from "../../context/AppContext"; // Assuming context provides recentMolecules
-import { Clipboard, Clock, X } from "lucide-react";
+import { Clipboard, Clock, ExternalLink, Loader2, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { resolveIdentifier } from "@/services/chemService";
+import { errorText } from "@/lib/error-messages";
+import type { IdentifierCandidate, ResolveIdentifierResult } from "@/types/api";
 import type { RecentMolecule } from "@/types/molecule";
 
 // Example molecules data (static, moved outside component)
@@ -110,6 +113,69 @@ const PasteModal = ({ isOpen, onClose, onPaste }: PasteModalProps) => {
   );
 };
 
+interface CandidatePickerProps {
+  result: ResolveIdentifierResult | null;
+  onClose: () => void;
+  onPick: (candidate: IdentifierCandidate) => void;
+}
+
+/** One identifier, several compounds: the user picks, nothing is guessed. */
+const CandidatePicker = ({ result, onClose, onPick }: CandidatePickerProps) => {
+  if (!result) return null;
+  // The API caps the identifiers it fetches at ten, so a full list is a lower bound.
+  const matches =
+    result.total_matches >= 10 ? `more than 10 compounds` : `${result.total_matches} compounds`;
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        showCloseButton={false}
+        className="block gap-0 border-0 bg-card p-6 rounded-xl shadow-2xl max-w-lg w-full"
+      >
+        <div className="flex justify-between items-center mb-2">
+          <DialogTitle className="text-lg font-bold text-foreground flex items-center">
+            <Search className="h-5 w-5 mr-2 text-primary" />
+            Which compound?
+          </DialogTitle>
+          <Button variant="ghost" onClick={onClose} aria-label="Close">
+            <X className="w-5 h-5" />
+          </Button>
+        </div>
+        <p className="pc-note mb-3">
+          “{result.input}” matches {matches}. Pick the one you mean.
+        </p>
+        <ul className="space-y-2">
+          {result.candidates.map((candidate) => (
+            <li key={candidate.cid} className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                className="clay clay-outline flex min-w-0 flex-1 flex-col items-start gap-1 p-3 text-left disabled:opacity-50"
+                disabled={!candidate.smiles}
+                onClick={() => candidate.smiles && onPick(candidate)}
+                title={candidate.smiles ?? "No structure available for this match"}
+              >
+                <span className="font-semibold">{candidate.name || `CID ${candidate.cid}`}</span>
+                <span className="pc-mono w-full truncate text-sm" dir="ltr">
+                  {candidate.smiles ?? "structure unavailable"}
+                </span>
+              </button>
+              <a
+                href={candidate.pubchem_link}
+                target="_blank"
+                rel="noreferrer"
+                className="text-link"
+                aria-label={`CID ${candidate.cid} on PubChem`}
+              >
+                <ExternalLink className="pc-i" aria-hidden="true" />
+              </a>
+            </li>
+          ))}
+        </ul>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
 interface SMILESInputProps {
   value: string;
   onChange: (smiles: string) => void;
@@ -132,7 +198,11 @@ const SMILESInput = ({
   id: inputId = "smiles-input",
 }: SMILESInputProps) => {
   const [showPasteModal, setShowPasteModal] = useState(false);
-  const { recentMolecules = [] } = useAppContext() || {};
+  const [resolving, setResolving] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const [resolved, setResolved] = useState<ResolveIdentifierResult | null>(null);
+  const [ambiguous, setAmbiguous] = useState<ResolveIdentifierResult | null>(null);
+  const { recentMolecules = [], addRecentMolecule } = useAppContext() || {};
 
   // Paste: the clipboard API first, then the legacy command, then a dialog to paste into by hand.
   const handlePaste = async () => {
@@ -158,6 +228,41 @@ const SMILESInput = ({
       // fall through to the dialog
     }
     setShowPasteModal(true);
+  };
+
+  const remember = (smiles: string, name: string) =>
+    addRecentMolecule?.({ smiles, name, timestamp: new Date().toISOString() });
+
+  // Resolve a name, formula, CAS number, CID or InChIKey to a structure. One
+  // lookup here, then the plain SMILES goes to whichever tool the page calls.
+  const handleResolve = async () => {
+    const identifier = value.trim();
+    if (!identifier || resolving) return;
+    setResolving(true);
+    setResolveError(null);
+    setResolved(null);
+    setAmbiguous(null);
+    try {
+      const result = await resolveIdentifier(identifier);
+      if (result.ambiguous) {
+        setAmbiguous(result);
+      } else if (result.smiles) {
+        onChange(result.smiles);
+        setResolved(result);
+        if (result.resolved_from !== "input") remember(result.smiles, identifier);
+      }
+    } catch (err) {
+      setResolveError(errorText(err, "Could not resolve this input to a structure."));
+    } finally {
+      setResolving(false);
+    }
+  };
+
+  const pickCandidate = (candidate: IdentifierCandidate) => {
+    if (!candidate.smiles) return;
+    onChange(candidate.smiles);
+    remember(candidate.smiles, candidate.name || `CID ${candidate.cid}`);
+    setAmbiguous(null);
   };
 
   // A molecule chip: an example or a recent molecule.
@@ -198,21 +303,33 @@ const SMILESInput = ({
           required={required}
           aria-required={required}
         />
-        <Button variant="outline" type="button" onClick={handlePaste}>
-          <Clipboard />
-          Paste
-        </Button>
-        {value && (
+        <div className="pc-smiles-actions">
           <Button
-            variant="destructive"
-            size="icon"
+            variant="outline"
             type="button"
-            onClick={() => onChange("")}
-            aria-label="Clear input"
+            onClick={handleResolve}
+            disabled={!value.trim() || resolving}
+            title="Resolve a name, molecular formula, CAS number, CID or InChIKey to a structure"
           >
-            <X />
+            {resolving ? <Loader2 className="animate-spin" /> : <Search />}
+            Resolve
           </Button>
-        )}
+          <Button variant="outline" type="button" onClick={handlePaste}>
+            <Clipboard />
+            Paste
+          </Button>
+          {value && (
+            <Button
+              variant="destructive"
+              size="icon"
+              type="button"
+              onClick={() => onChange("")}
+              aria-label="Clear input"
+            >
+              <X />
+            </Button>
+          )}
+        </div>
       </div>
       {showExamples && (
         <div className="pc-smiles-chips">
@@ -234,8 +351,33 @@ const SMILESInput = ({
           </div>
         </div>
       )}
+      {resolveError && (
+        <p className="pc-note text-madder-ink" role="alert">
+          {resolveError}
+        </p>
+      )}
+      {resolved?.smiles && resolved.resolved_from !== "input" && (
+        <p className="pc-note" role="status">
+          Resolved “{resolved.input}” with{" "}
+          {resolved.resolved_from === "pubchem" ? "PubChem" : "OPSIN"}
+          {resolved.pubchem_link && (
+            <>
+              {" · "}
+              <a
+                href={resolved.pubchem_link}
+                target="_blank"
+                rel="noreferrer"
+                className="text-link"
+              >
+                CID {resolved.cid}
+              </a>
+            </>
+          )}
+        </p>
+      )}
       <p className="pc-note">
-        Need a SMILES? Find one in the{" "}
+        A name such as Panadol, a molecular formula such as C9H8O4, a CAS number or a CID also
+        works: type it and press Resolve. Or find a SMILES in the{" "}
         <a href="/depict/structureexplorer" className="text-link">
           Structure Explorer
         </a>
@@ -245,6 +387,11 @@ const SMILESInput = ({
         isOpen={showPasteModal}
         onClose={() => setShowPasteModal(false)}
         onPaste={(text) => text?.trim() && onChange(text.trim())}
+      />
+      <CandidatePicker
+        result={ambiguous}
+        onClose={() => setAmbiguous(null)}
+        onPick={pickCandidate}
       />
     </div>
   );

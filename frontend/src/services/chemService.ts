@@ -1,6 +1,7 @@
 // This file contains functions to interact with the chemical structure API
 import { failed } from "@/lib/error-messages";
 import api from "./api";
+import type { AxiosError } from "axios";
 import type {
   StructureErrorResult,
   DescriptorResult,
@@ -8,6 +9,7 @@ import type {
   FixRadicalsResult,
   StandardizeResult,
   PubChemLookupResult,
+  ResolveIdentifierResult,
   CoconutPreprocessingResult,
 } from "../types/api";
 
@@ -222,12 +224,35 @@ const lookupPubChem = async (identifier: string): Promise<PubChemLookupResult> =
   }
 };
 
+/**
+ * Resolve a chemical identifier (SMILES, InChI, SELFIES, IUPAC name, trade or
+ * common name, molecular formula, CAS number, PubChem CID or InChIKey) to a
+ * structure. Resolve once here and reuse the SMILES for the other endpoints.
+ */
+const resolveIdentifier = async (
+  identifier: string,
+  usePubchem = true
+): Promise<ResolveIdentifierResult> => {
+  try {
+    const response = await api.get<ResolveIdentifierResult>(`${CHEM_URL}/resolve`, {
+      params: { identifier, use_pubchem: usePubchem },
+    });
+    return response.data;
+  } catch (error) {
+    // The API explains why an identifier could not be resolved; keep that
+    // message rather than replacing it with a generic one.
+    const detail = (error as AxiosError<{ detail?: string }>)?.response?.data?.detail;
+    throw detail ? new Error(detail) : failed("Failed to resolve the identifier", error);
+  }
+};
+
 // Create an alias for calculateDescriptors as getDescriptors for backward compatibility
 const getDescriptors = calculateDescriptors;
 
 // Export individual functions
 export {
   generateStereoisomers,
+  resolveIdentifier,
   calculateDescriptors,
   calculateMultipleDescriptors,
   generateHOSECodes,
@@ -246,6 +271,7 @@ export {
 // Assemble all functions into a service object
 const chemService = {
   generateStereoisomers,
+  resolveIdentifier,
   calculateDescriptors,
   getDescriptors, // Include the alias
   calculateMultipleDescriptors,

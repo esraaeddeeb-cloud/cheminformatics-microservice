@@ -36,6 +36,28 @@ export interface PubChemLookupResult {
   success: boolean;
 }
 
+export interface IdentifierCandidate {
+  cid: string;
+  smiles: string | null;
+  name: string | null;
+  pubchem_link: string;
+}
+
+export interface ResolveIdentifierResult {
+  input: string;
+  input_type: string | null;
+  /** "input" (already a structure), "opsin" or "pubchem". */
+  resolved_from: string | null;
+  smiles: string | null;
+  cid: string | null;
+  pubchem_link: string | null;
+  /** True when the identifier matches several compounds; smiles is then null. */
+  ambiguous: boolean;
+  /** Matches found, capped at ten by the API. */
+  total_matches: number;
+  candidates: IdentifierCandidate[];
+}
+
 export interface CoconutPreprocessingResult {
   [key: string]: unknown;
 }
