@@ -9,6 +9,7 @@ import { getErrorMessage } from "@/lib/error-messages";
 import { Button } from "@/components/ui/button";
 import { Cell } from "@/components/common/porcelain-ui";
 import { useRevealOnResult } from "@/hooks/useRevealOnResult";
+import UnifiedInputNote from "@/components/common/UnifiedInputNote";
 
 /** Stereoisomers: every enantiomer and diastereomer of one structure. */
 const StereoisomersView = () => {
@@ -73,6 +74,7 @@ const StereoisomersView = () => {
             <dd>Stereoisomers that are not mirror images.</dd>
           </div>
         </dl>
+        <UnifiedInputNote />
       </Cell>
 
       <Cell id="st-results" title={title} className="pc-t-wide">

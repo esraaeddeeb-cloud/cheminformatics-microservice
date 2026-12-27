@@ -159,3 +159,12 @@ describe("SMILESInput resolution", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 });
+
+describe("SMILESInput field hint", () => {
+  it("says in the field itself that a name or formula is accepted", () => {
+    renderInput();
+    const field = screen.getByLabelText(/SMILES/);
+    expect(field).toHaveAttribute("placeholder", expect.stringContaining("name"));
+    expect(field).toHaveAttribute("placeholder", expect.stringContaining("formula"));
+  });
+});

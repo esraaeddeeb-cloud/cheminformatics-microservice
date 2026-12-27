@@ -9,6 +9,7 @@ import { errorText, getErrorMessage } from "@/lib/error-messages";
 import { Button } from "@/components/ui/button";
 import { Cell, CopyButton, Seg } from "@/components/common/porcelain-ui";
 import { useRevealOnResult } from "@/hooks/useRevealOnResult";
+import UnifiedInputNote from "@/components/common/UnifiedInputNote";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "https://dev.api.naturalproducts.net/latest";
 
@@ -296,7 +297,7 @@ const StandardizeView = () => {
               <SMILESInput
                 value={smiles}
                 onChange={setSmiles}
-                placeholder="Enter SMILES string (e.g., CN1C=NC2=C1C(=O)N(C(=O)N2C)C)"
+                placeholder="SMILES, name or formula"
                 required
               />
               <p className="pc-note">
@@ -366,6 +367,7 @@ const StandardizeView = () => {
             </dd>
           </div>
         </dl>
+        <UnifiedInputNote />
       </Cell>
 
       <Cell

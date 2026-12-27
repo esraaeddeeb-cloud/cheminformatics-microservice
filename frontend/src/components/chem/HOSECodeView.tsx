@@ -8,6 +8,7 @@ import { getErrorMessage } from "@/lib/error-messages";
 import { Button } from "@/components/ui/button";
 import { Cell, CopyButton, Seg, Select, Switch } from "@/components/common/porcelain-ui";
 import { useRevealOnResult } from "@/hooks/useRevealOnResult";
+import UnifiedInputNote from "@/components/common/UnifiedInputNote";
 
 type Toolkit = "rdkit" | "cdk";
 
@@ -102,6 +103,7 @@ const HOSECodeView = () => {
             </dd>
           </div>
         </dl>
+        <UnifiedInputNote />
       </Cell>
 
       <Cell

@@ -8,6 +8,7 @@ import { getErrorMessage } from "@/lib/error-messages";
 import { Button } from "@/components/ui/button";
 import { Cell, Seg, Switch } from "@/components/common/porcelain-ui";
 import { useRevealOnResult } from "@/hooks/useRevealOnResult";
+import UnifiedInputNote from "@/components/common/UnifiedInputNote";
 
 /** One structure version (original, standardized, parent) from /chem/coconut/pre-processing. */
 interface StructureVersion {
@@ -234,6 +235,7 @@ const CoconutPreProcessingView = () => {
             <dd>3D coordinates and molecular descriptors.</dd>
           </div>
         </dl>
+        <UnifiedInputNote />
       </Cell>
 
       <Cell

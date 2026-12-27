@@ -22,6 +22,13 @@ describe("StandardizedTautomerView (bento)", () => {
     expect(screen.getByRole("region", { name: "Results" })).toHaveTextContent(/Enter a SMILES/);
   });
 
+  it("says in the about panel that a name or formula is accepted", () => {
+    renderView();
+    const about = screen.getByRole("region", { name: "About tautomers" });
+    expect(within(about).getByText(/common name/)).toBeInTheDocument();
+    expect(within(about).getByText(/molecular formula/)).toBeInTheDocument();
+  });
+
   it("shows the original and the standardized tautomer in the results panel", async () => {
     renderView();
     fireEvent.change(screen.getByLabelText(/SMILES/), { target: { value: "CC(O)=CC" } });

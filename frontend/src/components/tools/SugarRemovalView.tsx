@@ -19,6 +19,7 @@ import {
 } from "../../services/toolsService";
 import { Button } from "@/components/ui/button";
 import { Cell, Seg, Select, Switch } from "@/components/common/porcelain-ui";
+import UnifiedInputNote from "@/components/common/UnifiedInputNote";
 
 // Default options configuration
 const DEFAULT_OPTIONS = {
@@ -594,7 +595,7 @@ const SugarRemovalView = () => {
               value={smiles}
               onChange={handleSmilesChange}
               label="SMILES String"
-              placeholder="Enter SMILES (e.g., C=CC1C(C[C@@H]2NCCC3=C2NC2=CC=CC=C32)C(C(=O)O)=CO[C@H]1O[C@@H]1O[C@H](CO)[C@@H](O)[C@H](O)[C@H]1O)"
+              placeholder="SMILES, name or formula"
               required
             />
 
@@ -820,6 +821,7 @@ const SugarRemovalView = () => {
               </dd>
             </div>
           </dl>
+          <UnifiedInputNote />
         </Cell>
       </div>
     </div>

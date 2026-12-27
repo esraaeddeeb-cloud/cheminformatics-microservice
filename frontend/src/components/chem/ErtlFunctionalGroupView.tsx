@@ -9,6 +9,7 @@ import { getErrorMessage } from "@/lib/error-messages";
 import { Button } from "@/components/ui/button";
 import { Cell } from "@/components/common/porcelain-ui";
 import { useRevealOnResult } from "@/hooks/useRevealOnResult";
+import UnifiedInputNote from "@/components/common/UnifiedInputNote";
 
 /** One group as the /chem/ertlfunctionalgroup endpoint may return it. */
 type Group =
@@ -111,6 +112,7 @@ const ErtlFunctionalGroupView = () => {
           </div>
         </dl>
         <p className="pc-note">Ertl, P. J. Cheminform. 9, 36 (2017).</p>
+        <UnifiedInputNote />
       </Cell>
 
       <Cell id="fg-results" title={title} className="pc-t-wide">

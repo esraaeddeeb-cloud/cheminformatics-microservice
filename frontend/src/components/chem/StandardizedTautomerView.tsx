@@ -9,6 +9,7 @@ import { getErrorMessage } from "@/lib/error-messages";
 import { Button } from "@/components/ui/button";
 import { Cell, CopyButton } from "@/components/common/porcelain-ui";
 import { useRevealOnResult } from "@/hooks/useRevealOnResult";
+import UnifiedInputNote from "@/components/common/UnifiedInputNote";
 
 /** Standardized tautomer: the canonical tautomeric form of one structure (RDKit). */
 const StandardizedTautomerView = () => {
@@ -80,6 +81,7 @@ const StandardizedTautomerView = () => {
           </div>
         </dl>
         <p className="pc-note">Both forms typically give the same standardized tautomer.</p>
+        <UnifiedInputNote />
       </Cell>
 
       <Cell
