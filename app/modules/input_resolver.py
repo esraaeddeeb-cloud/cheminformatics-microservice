@@ -17,6 +17,7 @@ from contextvars import ContextVar
 from contextvars import Token
 from dataclasses import dataclass
 from functools import lru_cache
+from time import monotonic
 from typing import Any
 from typing import Dict
 from typing import Optional
@@ -43,6 +44,15 @@ RESOLVER_MAX_RETRIES = 1
 RESOLVER_CACHE_SIZE = 1024
 # Candidates shown when an identifier matches more than one compound.
 MAX_CANDIDATES = 5
+
+# Limits for endpoints that take a list. Each entry needing PubChem costs one
+# request of up to RESOLVER_TIMEOUT seconds, so an unbounded list could hold a
+# worker for minutes and put a long run of requests on NCBI. A batch therefore
+# resolves at most MAX_BATCH_LOOKUPS entries over the network, within
+# BATCH_LOOKUP_BUDGET seconds in total; entries beyond either limit are reported
+# per entry instead of failing the batch.
+MAX_BATCH_LOOKUPS = 25
+BATCH_LOOKUP_BUDGET = 20.0
 
 PUBCHEM_COMPOUND_URL = "https://pubchem.ncbi.nlm.nih.gov/compound"
 
@@ -390,6 +400,103 @@ def resolve_identifier(value: str, use_pubchem: bool = True) -> ResolvedIdentifi
 def resolve_identifier_to_smiles(value: str, use_pubchem: bool = True) -> str:
     """Return only the SMILES string for *value*. See :func:`resolve_identifier`."""
     return resolve_identifier(value, use_pubchem).smiles
+
+
+class BatchResolutionBudget:
+    """Bounds the external lookups one request with a list of inputs may make.
+
+    Structure formats and systematic IUPAC names resolve locally and are never
+    limited; only the entries that need PubChem are counted and timed. Once a
+    limit is reached the remaining entries are still resolved offline, so a list
+    of names and SMILES keeps working for its structures, and each name that
+    could not be looked up gets its own error.
+    """
+
+    def __init__(
+        self,
+        max_lookups: int = MAX_BATCH_LOOKUPS,
+        budget: float = BATCH_LOOKUP_BUDGET,
+    ) -> None:
+        self.max_lookups = max_lookups
+        self.budget = budget
+        self.lookups = 0
+        self.limited = False
+        self._deadline: Optional[float] = None
+
+    @property
+    def exhausted(self) -> bool:
+        """Whether no further external lookup may be made."""
+        if self.lookups >= self.max_lookups:
+            return True
+        return self._deadline is not None and monotonic() >= self._deadline
+
+    def resolve(self, value: str, use_pubchem: bool = True) -> ResolvedIdentifier:
+        """Resolve one entry of the batch.
+
+        Raises the same exceptions as :func:`resolve_identifier`, so the caller
+        decides whether one bad entry is reported or skipped.
+        """
+        if not isinstance(value, str):
+            raise IdentifierResolutionException(
+                identifier=str(value),
+                reason="the input is not a string",
+            )
+        allow_pubchem = use_pubchem and not self.exhausted
+        if allow_pubchem and self._deadline is None:
+            # The clock starts at the first entry, not when the request arrives:
+            # the time spent computing the earlier entries is not resolution.
+            self._deadline = monotonic() + self.budget
+        try:
+            # Resolved without recording the X-Resolved-* headers: they describe
+            # one resolution, and a list has as many as it has entries. Each
+            # entry's provenance is reported in the body instead.
+            result = _resolve_cached(value, allow_pubchem)
+        except IdentifierResolutionException:
+            if use_pubchem and not allow_pubchem:
+                self.limited = True
+                raise IdentifierResolutionException(
+                    identifier=value,
+                    reason=(
+                        f"the batch had already used its {self.max_lookups} "
+                        f"lookups or its {self.budget:g} second budget for "
+                        "external lookups; send this entry on its own, or send "
+                        "its SMILES"
+                    ),
+                ) from None
+            raise
+        if result.resolved_from == "pubchem":
+            # A repeated name answered from the cache is counted too: the limit
+            # caps the work a request may ask for, and staying strict keeps it
+            # predictable for the caller.
+            self.lookups += 1
+        return result
+
+
+def resolution_error_message(exc: Exception) -> str:
+    """Return a readable message for a resolution that failed inside a batch.
+
+    The resolver exceptions carry their fields rather than a message, because a
+    single-molecule endpoint renders them into its own 422 body. An endpoint
+    that takes a list reports the failure next to the entry instead, and needs
+    one sentence for it.
+    """
+    if isinstance(exc, AmbiguousIdentifierException):
+        shown = ", ".join(
+            str(candidate.get("name") or candidate.get("cid"))
+            for candidate in exc.candidates
+        )
+        return (
+            f"'{exc.identifier}' matches at least {exc.total_matches} compounds "
+            f"in PubChem ({shown}); send the SMILES of the one you mean"
+        )
+    if isinstance(exc, ResolverUnavailableException):
+        return (
+            f"{exc.service} could not be reached to resolve '{exc.identifier}'; "
+            "try again shortly"
+        )
+    if isinstance(exc, IdentifierResolutionException):
+        return f"'{exc.identifier}' could not be resolved: {exc.reason}"
+    return str(exc)
 
 
 def describe_resolution(result: ResolvedIdentifier) -> Dict[str, Any]:

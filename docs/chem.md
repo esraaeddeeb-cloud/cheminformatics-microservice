@@ -93,6 +93,42 @@ candidate list, since its job is to let a client offer the choice to the user.
 Pass `use_pubchem=false` to `/chem/resolve` to keep the resolution entirely
 offline (structure formats and systematic IUPAC names only).
 
+### Endpoints that take a list
+
+`GET /chem/descriptors/multiple`, `POST /chem/all_filters`,
+`POST /chem/all_filters_detailed` and `POST /convert/batch` accept the same
+`resolve_names=true`, and resolve every entry of the list.
+
+A list needs limits, because each entry that needs PubChem is one request of up
+to 5 seconds:
+
+- At most **25 external lookups** per request, within a **20 second budget** in
+  total. Entries that are already a structure or a systematic IUPAC name are
+  resolved locally, cost nothing and are never counted.
+- An entry beyond either limit is reported with that reason; the structures in
+  the list still come back normally.
+- One entry that cannot be resolved never fails the whole batch. It is reported
+  next to that entry: as its `error` value in `descriptors/multiple`, as a
+  `"<entry> : ERROR: <reason>"` line in `all_filters`, as
+  `"valid": false` with an `error` in `all_filters_detailed`, and as
+  `"success": false` with an `error` in `convert/batch`.
+- The `X-Resolved-*` headers are **not** sent for these endpoints: one header
+  cannot describe a list of resolutions. Each entry's provenance is in the body
+  — `descriptors/multiple` keys stay the entries as they were sent,
+  `all_filters_detailed` adds the original text as `input`, and `convert/batch`
+  reports the type it resolved as `input_format`.
+- In `POST /convert/batch`, only an entry **without** an `input_format` goes
+  through the resolver. An entry that names its format is read as that format,
+  exactly as before.
+
+```bash
+curl "https://dev.api.naturalproducts.net/latest/chem/descriptors/multiple?smiles=Panadol,aspirin,CCO&resolve_names=true"
+
+curl -X POST "https://dev.api.naturalproducts.net/latest/convert/batch?output_format=inchikey&resolve_names=true" \
+  -H "Content-Type: application/json" \
+  -d '{"inputs": [{"value": "Panadol"}, {"value": "CCO"}]}'
+```
+
 ## Similarity: metrics, functional fingerprints and the shared core
 
 `GET /chem/tanimoto` is fixed to the Tanimoto coefficient and answers with a
@@ -221,3 +257,4 @@ by `timeout` (1–60 s, default 10); a pair of drug-sized molecules finishes in
 single-digit milliseconds, two large flexible lipids in about 45 ms. When the
 limit is reached, `canceled` is `true` and the core returned is the best one
 found so far rather than the proven maximum. This endpoint runs on RDKit only.
+

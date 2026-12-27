@@ -210,6 +210,8 @@ export interface ChemicalFilterOptions {
   sascore?: string;
   nplikeness?: string;
   filterOperator?: string;
+  /** Accept a trade name, common name or molecular formula for each entry. */
+  resolve_names?: boolean;
 }
 
 export interface ClassyFireResult {
