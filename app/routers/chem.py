@@ -1130,25 +1130,27 @@ def all_filter_molecules(
                 else:
                     results.append("False")
 
+            # These four return a bool. They used to be compared against the
+            # string "True", which never matched, so every molecule failed them.
             if veber:
-                if get_VeberFilter(mol) == "True":
+                if get_VeberFilter(mol):
                     results.append("True")
                 else:
                     results.append("False")
             if reos:
-                if get_REOSFilter(mol) == "True":
+                if get_REOSFilter(mol):
                     results.append("True")
                 else:
                     results.append("False")
 
             if ghose:
-                if get_GhoseFilter(mol) == "True":
+                if get_GhoseFilter(mol):
                     results.append("True")
                 else:
                     results.append("False")
 
             if ruleofthree:
-                if get_RuleofThree(mol) == "True":
+                if get_RuleofThree(mol):
                     results.append("True")
                 else:
                     results.append("False")
