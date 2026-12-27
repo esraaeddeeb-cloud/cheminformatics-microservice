@@ -3337,15 +3337,28 @@
   }
   .pc-smiles-field {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     align-items: stretch;
   }
+  /* The field keeps a readable width whatever sits beside it: once the buttons
+     no longer fit next to ~24 characters, they wrap onto their own line
+     instead of squeezing the input. Container width decides, not the viewport,
+     because this input also sits in narrow bento cells. */
   .pc-smiles-field .pc-well {
-    flex: 1;
-    min-width: 0;
+    flex: 1 1 24ch;
+    min-width: min(24ch, 100%);
     min-height: 44px;
     padding: 10px 14px;
     resize: none;
+  }
+  /* The buttons beside the field move as one block, so a single icon button
+     never ends up alone on a line of its own. */
+  .pc-smiles-actions {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 8px;
+    align-items: stretch;
   }
   .pc-smiles-chips {
     display: grid;

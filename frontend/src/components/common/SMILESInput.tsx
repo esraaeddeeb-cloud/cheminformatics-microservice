@@ -305,31 +305,33 @@ const SMILESInput = ({
           required={required}
           aria-required={required}
         />
-        <Button
-          variant="outline"
-          type="button"
-          onClick={handleResolve}
-          disabled={!value.trim() || resolving}
-          title="Resolve a name, molecular formula, CAS number, CID or InChIKey to a structure"
-        >
-          {resolving ? <Loader2 className="animate-spin" /> : <Search />}
-          Resolve
-        </Button>
-        <Button variant="outline" type="button" onClick={handlePaste}>
-          <Clipboard />
-          Paste
-        </Button>
-        {value && (
+        <div className="pc-smiles-actions">
           <Button
-            variant="destructive"
-            size="icon"
+            variant="outline"
             type="button"
-            onClick={() => onChange("")}
-            aria-label="Clear input"
+            onClick={handleResolve}
+            disabled={!value.trim() || resolving}
+            title="Resolve a name, molecular formula, CAS number, CID or InChIKey to a structure"
           >
-            <X />
+            {resolving ? <Loader2 className="animate-spin" /> : <Search />}
+            Resolve
           </Button>
-        )}
+          <Button variant="outline" type="button" onClick={handlePaste}>
+            <Clipboard />
+            Paste
+          </Button>
+          {value && (
+            <Button
+              variant="destructive"
+              size="icon"
+              type="button"
+              onClick={() => onChange("")}
+              aria-label="Clear input"
+            >
+              <X />
+            </Button>
+          )}
+        </div>
       </div>
       {showExamples && (
         <div className="pc-smiles-chips">
