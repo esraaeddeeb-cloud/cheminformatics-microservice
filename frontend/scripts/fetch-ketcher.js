@@ -89,6 +89,11 @@ function download(url, redirectCount = 0) {
             res.headers.location
           ) {
             const redirectUrl = res.headers.location;
+            // Drop the redirect's own body. An unread response keeps its socket
+            // in the keep-alive pool with data pending, which holds the event
+            // loop open: node then never exits and "npm ci" hangs after the
+            // postinstall hook has already finished its work.
+            res.resume();
             if (!isAllowedRedirect(redirectUrl)) {
               reject(
                 new Error(
@@ -103,6 +108,7 @@ function download(url, redirectCount = 0) {
             return;
           }
           if (res.statusCode !== 200) {
+            res.resume();
             if (res.statusCode === 404) {
               reject(
                 new Error(
@@ -182,6 +188,95 @@ function verifyExtraction() {
   walk(realDir);
 }
 
+// Archivers that can unpack a zip, in the order they are tried. Windows 10 and
+// 11 ship bsdtar as "tar" and PowerShell's Expand-Archive, but no "unzip";
+// macOS, Linux and the CI runners ship "unzip", and tar there is GNU tar, which
+// cannot read a zip. So each platform gets its own order and every candidate is
+// tried before the script gives up.
+const EXTRACTORS =
+  process.platform === "win32"
+    ? [
+        {
+          name: "tar",
+          command: "tar",
+          args: function (zip, dir) {
+            return ["-xf", zip, "-C", dir];
+          },
+        },
+        {
+          name: "Expand-Archive",
+          command: "powershell.exe",
+          args: function (zip, dir) {
+            return [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath " +
+                quotePowerShell(zip) +
+                " -DestinationPath " +
+                quotePowerShell(dir) +
+                " -Force",
+            ];
+          },
+        },
+      ]
+    : [
+        {
+          name: "unzip",
+          command: "unzip",
+          args: function (zip, dir) {
+            return ["-qo", zip, "-d", dir];
+          },
+        },
+        {
+          name: "tar",
+          command: "tar",
+          args: function (zip, dir) {
+            return ["-xf", zip, "-C", dir];
+          },
+        },
+      ];
+
+// PowerShell takes a single-quoted string literally; a quote inside it is
+// doubled. The paths here are built by this script, but quoting them keeps a
+// directory with a space or an apostrophe from breaking the command.
+function quotePowerShell(value) {
+  return "'" + value.replace(/'/g, "''") + "'";
+}
+
+function extract(zipPath, destination) {
+  const failures = [];
+  for (const extractor of EXTRACTORS) {
+    try {
+      execFileSync(extractor.command, extractor.args(zipPath, destination), {
+        stdio: "pipe",
+      });
+      return extractor.name;
+    } catch (err) {
+      failures.push(
+        "  " +
+          extractor.name +
+          ": " +
+          (err.stderr && err.stderr.length
+            ? err.stderr.toString().trim()
+            : err.message),
+      );
+    }
+  }
+  const hint =
+    process.platform === "win32"
+      ? "  Windows: tar ships with Windows 10 1803 and later; so does PowerShell.\n"
+      : "  macOS: unzip is available by default\n" +
+        "  Ubuntu/Debian: apt-get install unzip\n" +
+        "  Alpine: apk add unzip\n";
+  throw new Error(
+    "Extraction failed: no usable archiver.\n" +
+      hint +
+      "Attempts:\n" +
+      failures.join("\n"),
+  );
+}
+
 // The app only embeds standalone/index.html. The release also ships popup,
 // closable and duo builds (about 24 MB each) that nothing loads, so drop them
 // to keep the Docker image and deploy small.
@@ -242,22 +337,13 @@ async function main() {
   );
   fs.writeFileSync(zipPath, zipBuffer);
 
-  // Extract using unzip (available on macOS, Linux, CI runners)
+  // Extract with whichever archiver the platform ships
   try {
-    execFileSync("unzip", ["-qo", zipPath, "-d", STANDALONE_DIR], {
-      stdio: "pipe",
-    });
+    extract(zipPath, STANDALONE_DIR);
   } catch (err) {
     // Clean up zip on failure
     if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
-    throw new Error(
-      "Extraction failed. Is 'unzip' installed?\n" +
-        "  macOS: available by default\n" +
-        "  Ubuntu/Debian: apt-get install unzip\n" +
-        "  Alpine: apk add unzip\n" +
-        "  Original error: " +
-        (err.stderr ? err.stderr.toString() : err.message),
-    );
+    throw err;
   }
 
   // Clean up zip
