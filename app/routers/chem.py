@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 from typing import Annotated
 from typing import Literal
 from typing import Optional
+from typing import Tuple
 from typing import Union
 
 import pandas as pd
@@ -105,6 +107,20 @@ router = APIRouter(
 )
 
 templates = Jinja2Templates(directory="app/templates")
+
+# A score range such as "0-10" or "-5-5". Splitting on "-" loses a range that
+# starts with a minus sign, which silently dropped the NP-likeness filter for
+# its own default range.
+_SCORE_RANGE_RE = re.compile(r"^\s*(-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)\s*$")
+
+
+def _parse_score_range(value: str) -> Optional[Tuple[float, float]]:
+    """Return the (start, end) of a score range, or None when it is not one."""
+    match = _SCORE_RANGE_RE.match(value or "")
+    if not match:
+        return None
+    return float(match.group(1)), float(match.group(2))
+
 
 pubchem_client = PubChemClient()
 logger = logging.getLogger(__name__)
@@ -1155,30 +1171,27 @@ def all_filter_molecules(
                 else:
                     results.append("False")
 
-            if len(qedscore.split("-")) == 2:
-                range_start, range_end = float(qedscore.split("-")[0]), float(
-                    qedscore.split("-")[1],
-                )
+            qed_range = _parse_score_range(qedscore)
+            if qed_range:
+                range_start, range_end = qed_range
                 qed_value = QED.qed(mol)
                 if range_start <= qed_value <= range_end:
                     results.append("True")
                 else:
                     results.append("False")
 
-            if len(sascore.split("-")) == 2:
-                range_start, range_end = float(sascore.split("-")[0]), float(
-                    sascore.split("-")[1],
-                )
+            sascore_range = _parse_score_range(sascore)
+            if sascore_range:
+                range_start, range_end = sascore_range
                 sascore_value = get_sas_score(mol)
                 if range_start <= sascore_value <= range_end:
                     results.append("True")
                 else:
                     results.append("False")
 
-            if len(nplikeness.split("-")) == 2:
-                range_start, range_end = float(nplikeness.split("-")[0]), float(
-                    nplikeness.split("-")[1],
-                )
+            nplikeness_range = _parse_score_range(nplikeness)
+            if nplikeness_range:
+                range_start, range_end = nplikeness_range
                 nplikeness_value = get_np_score(mol)
                 if range_start <= float(nplikeness_value) <= range_end:
                     results.append("True")
@@ -1390,10 +1403,9 @@ def all_filter_molecules_detailed(
             molecule_result["filter_passes"].append(ro3_result["passes"])
 
         # Handle numeric score filters
-        if len(qedscore.split("-")) == 2:
-            range_start, range_end = float(qedscore.split("-")[0]), float(
-                qedscore.split("-")[1]
-            )
+        qed_range = _parse_score_range(qedscore)
+        if qed_range:
+            range_start, range_end = qed_range
             qed_value = QED.qed(mol)
             qed_passes = range_start <= qed_value <= range_end
             molecule_result["filters"]["qed"] = {
@@ -1404,10 +1416,9 @@ def all_filter_molecules_detailed(
             }
             molecule_result["filter_passes"].append(qed_passes)
 
-        if len(sascore.split("-")) == 2:
-            range_start, range_end = float(sascore.split("-")[0]), float(
-                sascore.split("-")[1]
-            )
+        sascore_range = _parse_score_range(sascore)
+        if sascore_range:
+            range_start, range_end = sascore_range
             sas_value = get_sas_score(mol)
             sas_passes = range_start <= sas_value <= range_end
             molecule_result["filters"]["sa_score"] = {
@@ -1418,10 +1429,9 @@ def all_filter_molecules_detailed(
             }
             molecule_result["filter_passes"].append(sas_passes)
 
-        if len(nplikeness.split("-")) == 2:
-            range_start, range_end = float(nplikeness.split("-")[0]), float(
-                nplikeness.split("-")[1]
-            )
+        nplikeness_range = _parse_score_range(nplikeness)
+        if nplikeness_range:
+            range_start, range_end = nplikeness_range
             np_value = get_np_score(mol)
             np_passes = range_start <= float(np_value) <= range_end
             molecule_result["filters"]["np_likeness"] = {
