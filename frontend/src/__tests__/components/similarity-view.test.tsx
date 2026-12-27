@@ -123,8 +123,10 @@ describe("SimilarityView (bento)", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Common core" }));
     fireEvent.click(screen.getByRole("button", { name: /Find common core/i }));
     const results = await screen.findByRole("region", { name: "Maximum common substructure" });
-    expect(within(results).getByText("0.5000")).toBeInTheDocument();
+    // The headline score and both coefficients in the definition list read 0.5000.
+    expect(within(results).getAllByText("0.5000")).toHaveLength(3);
     expect(within(results).getByText(/6 atoms and 6 bonds in common/)).toBeInTheDocument();
+    expect(within(results).getByText("[#6]1:[#6]:[#6]:[#6]:[#6]:[#6]:1")).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith("/chem/mcs", { params: { smiles: "CCO,CCN" } });
   });
 });

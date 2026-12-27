@@ -359,7 +359,11 @@ const SimilarityView = () => {
           <div className="pc-row pc-actions">
             <Button type="submit" disabled={loading || !smiles1.trim() || !smiles2.trim()}>
               {loading ? <Loader2 className="animate-spin" /> : <Calculator />}
-              {loading ? "Calculating…" : mode === "mcs" ? "Find common core" : "Calculate similarity"}
+              {loading
+                ? "Calculating…"
+                : mode === "mcs"
+                  ? "Find common core"
+                  : "Calculate similarity"}
             </Button>
           </div>
         </form>
@@ -390,8 +394,8 @@ const SimilarityView = () => {
         </dl>
         <p className="pc-tool-note">
           FCFP and Pharm2D type atoms by what they do (donor, acceptor, aromatic, hydrophobic)
-          rather than which element they are, so they score two molecules as similar when they
-          carry the same features on a different scaffold. The thresholds above are calibrated for
+          rather than which element they are, so they score two molecules as similar when they carry
+          the same features on a different scaffold. The thresholds above are calibrated for
           Tanimoto on ECFP; read any other coefficient or fingerprint by comparison, not against
           them.
         </p>
@@ -400,11 +404,7 @@ const SimilarityView = () => {
       <Cell
         id="tc-results"
         title={
-          hasMCS
-            ? "Maximum common substructure"
-            : hasResult
-              ? "Molecular similarity"
-              : "Results"
+          hasMCS ? "Maximum common substructure" : hasResult ? "Molecular similarity" : "Results"
         }
         className="pc-t-wide"
         meta={
