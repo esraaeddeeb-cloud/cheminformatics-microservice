@@ -209,6 +209,98 @@ class TestPubChemResolution:
         assert pubchem.get_cids.call_count == 2
 
 
+class TestNamesThatLookLikeFormulas:
+    """A name in capitals ("PANADOL") matches PubChem's formula pattern."""
+
+    @staticmethod
+    def _by_type(answers):
+        """Answer get_cids differently depending on the type it is asked for."""
+
+        def _get_cids(value, input_type=None, raise_on_error=False):
+            answer = answers.get(input_type)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        return _get_cids
+
+    def test_uppercase_name_falls_back_to_a_name_search(self, pubchem):
+        pubchem.get_cids.side_effect = self._by_type(
+            {"formula": None, "name": ["1983"]}
+        )
+        pubchem.get_smiles_by_cid.return_value = "CC(=O)NC1=CC=C(C=C1)O"
+
+        result = resolve_identifier("PANADOL")
+
+        assert result.smiles == "CC(=O)NC1=CC=C(C=C1)O"
+        assert result.input_type == "name"
+        assert result.cid == "1983"
+        assert [call.args[1] for call in pubchem.get_cids.call_args_list] == [
+            "formula",
+            "name",
+        ]
+
+    def test_uppercase_name_falls_back_after_a_404(self, pubchem):
+        pubchem.get_cids.side_effect = self._by_type(
+            {
+                "formula": HTTPError(
+                    "404 Client Error: PUGREST.NotFound",
+                    response=MagicMock(status_code=404),
+                ),
+                "name": ["2244"],
+            }
+        )
+        pubchem.get_smiles_by_cid.return_value = ASPIRIN_SMILES
+
+        result = resolve_identifier("ASPIRIN")
+
+        assert result.smiles == ASPIRIN_SMILES
+        assert result.input_type == "name"
+
+    def test_lowercase_spelling_resolves_the_same_way(self, pubchem):
+        pubchem.get_cids.side_effect = self._by_type(
+            {"formula": None, "name": ["1983"]}
+        )
+        pubchem.get_smiles_by_cid.return_value = "CC(=O)NC1=CC=C(C=C1)O"
+
+        assert (
+            resolve_identifier("PANADOL").smiles == resolve_identifier("Panadol").smiles
+        )
+
+    def test_an_outage_is_not_retried_as_a_name(self, pubchem):
+        pubchem.get_cids.side_effect = self._by_type(
+            {
+                "formula": HTTPError(
+                    "500 Server Error",
+                    response=MagicMock(status_code=500),
+                ),
+            }
+        )
+
+        with pytest.raises(ResolverUnavailableException):
+            resolve_identifier("PANADOL")
+
+        assert pubchem.get_cids.call_count == 1
+
+    def test_a_real_formula_is_still_ambiguous(self, pubchem):
+        pubchem.get_cids.side_effect = self._by_type(
+            {"formula": ["2244", "962", "5793"]}
+        )
+
+        with pytest.raises(AmbiguousIdentifierException):
+            resolve_identifier("C9H8O4")
+
+        assert pubchem.get_cids.call_count == 1
+
+    def test_unknown_in_both_searches_raises_resolution_error(self, pubchem):
+        pubchem.get_cids.side_effect = self._by_type({"formula": None, "name": None})
+
+        with pytest.raises(IdentifierResolutionException):
+            resolve_identifier("PANADOX")
+
+        assert pubchem.get_cids.call_count == 2
+
+
 class TestAmbiguousIdentifiers:
     """A molecular formula matches many compounds and must not be guessed."""
 
