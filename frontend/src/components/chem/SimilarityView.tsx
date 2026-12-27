@@ -393,12 +393,32 @@ const SimilarityView = () => {
           </div>
         </dl>
         <p className="pc-tool-note">
-          FCFP and Pharm2D type atoms by what they do (donor, acceptor, aromatic, hydrophobic)
-          rather than which element they are, so they score two molecules as similar when they carry
-          the same features on a different scaffold. The thresholds above are calibrated for
-          Tanimoto on ECFP; read any other coefficient or fingerprint by comparison, not against
-          them.
+          Those thresholds are calibrated for Tanimoto on ECFP. Read any other coefficient or
+          fingerprint by comparison, not against them.
         </p>
+        <dl className="pc-defs">
+          <div>
+            <dt>Twelve metrics</dt>
+            <dd>
+              Tanimoto, Dice, Cosine, Tversky and eight more. One pair can read quite differently
+              under each.
+            </dd>
+          </div>
+          <div>
+            <dt>Functional similarity</dt>
+            <dd>
+              FCFP and Pharm2D type atoms by what they do, not which element they are, so a
+              bioisostere scores high where ECFP scores low.
+            </dd>
+          </div>
+          <div>
+            <dt>Common core</dt>
+            <dd>
+              The second mode draws the largest substructure both molecules share, instead of only
+              scoring it.
+            </dd>
+          </div>
+        </dl>
       </Cell>
 
       <Cell
