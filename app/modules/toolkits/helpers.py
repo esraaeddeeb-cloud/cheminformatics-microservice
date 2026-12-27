@@ -23,6 +23,9 @@ _SUPPORTED_INPUT_FORMATS = STRUCTURE_INPUT_FORMATS | {"auto"}
 _SELFIES_RE = re.compile(r"^(\[[\w@=#+\-/\\%;.,^*]+\])+$")
 _MOLBLOCK_COUNTS_RE = re.compile(r"\n\d+\s+\d+\s")
 
+# get_smiles_opsin() returns its error message as a string on failure.
+_OPSIN_FAILURE_PREFIX = "Failed to convert"
+
 
 def _normalize_format_name(fmt: str) -> str:
     return fmt.strip().lower()
@@ -125,7 +128,10 @@ def input_to_smiles(value: str, input_format: str) -> str:
         return value
     if fmt == "iupac":
         smiles = get_smiles_opsin(value)
-        if not smiles:
+        # get_smiles_opsin reports a failure by returning its error message
+        # instead of raising, so the message would otherwise travel on as if it
+        # were a SMILES string.
+        if not smiles or smiles.startswith(_OPSIN_FAILURE_PREFIX):
             raise ValueError(f"Failed to convert IUPAC name '{value}' to SMILES")
         return smiles
     if fmt == "selfies":
@@ -160,8 +166,29 @@ def input_to_smiles(value: str, input_format: str) -> str:
     raise ValueError(f"Unsupported input format: {input_format}")
 
 
-def resolve_input_smiles(value: str, auto_detect: bool = False) -> str:
-    """Return SMILES for *value*, auto-detecting format when requested."""
+def resolve_input_smiles(
+    value: str,
+    auto_detect: bool = False,
+    resolve_names: bool = False,
+) -> str:
+    """Return SMILES for *value*, auto-detecting or resolving it when requested.
+
+    Args:
+        value (str): The input as supplied by the caller.
+        auto_detect (bool): Detect and convert structure formats (SMILES, InChI,
+            SELFIES, molblock, XYZ, systematic IUPAC name) locally.
+        resolve_names (bool): Additionally resolve trade/common names, molecular
+            formulas, CAS numbers, CIDs and InChIKeys through PubChem. Implies
+            ``auto_detect``.
+
+    Returns:
+        str: The SMILES string for *value*.
+    """
+    if resolve_names:
+        # Imported lazily: the resolver imports this module for its detection.
+        from app.modules.input_resolver import resolve_identifier_to_smiles
+
+        return resolve_identifier_to_smiles(value)
     if auto_detect:
         return input_to_smiles(value, "auto")
     return value
@@ -172,8 +199,24 @@ def parse_structure_query(
     framework: str = "rdkit",
     auto_detect: bool = False,
     standardize: bool = False,
+    resolve_names: bool = False,
 ):
-    """Parse a structure query parameter, optionally auto-detecting its format."""
+    """Parse a structure query parameter, optionally auto-detecting its format.
+
+    Args:
+        smiles (str): The structure query parameter.
+        framework (str): Toolkit framework (rdkit, cdk, openbabel).
+        auto_detect (bool): Detect the input format locally.
+        standardize (bool): Whether to standardize via ChEMBL pipeline.
+        resolve_names (bool): Resolve names, formulas and other identifiers
+            through PubChem. Implies ``auto_detect``.
+
+    Returns:
+        Mol or None: Valid molecule object or None if an error occurs.
+    """
+    if resolve_names:
+        resolved = resolve_input_smiles(smiles, resolve_names=True)
+        return parse_input(resolved, framework, standardize, input_format="smiles")
     input_format = "auto" if auto_detect else "smiles"
     return parse_input(smiles, framework, standardize, input_format=input_format)
 

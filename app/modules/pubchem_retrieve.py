@@ -26,7 +26,11 @@ class PubChemClient:
     BACKOFF_FACTOR = 0.5
 
     def __init__(
-        self, timeout: int = None, max_retries: int = None, cache_size: int = 128
+        self,
+        timeout: int = None,
+        max_retries: int = None,
+        cache_size: int = 128,
+        respect_retry_after: bool = True,
     ):
         """
         Initialize the PubChem client.
@@ -35,10 +39,16 @@ class PubChemClient:
             timeout (int, optional): Request timeout in seconds. Defaults to DEFAULT_TIMEOUT.
             max_retries (int, optional): Maximum number of retries for failed requests. Defaults to MAX_RETRIES.
             cache_size (int, optional): Size of the LRU cache. Defaults to 128.
+            respect_retry_after (bool, optional): Whether to wait for the
+                Retry-After header PubChem sends with a 503. Defaults to True.
+                Set it to False where a bounded response time matters more than
+                a successful retry: PubChem asks for 30 seconds, which is longer
+                than a caller behind a UI button can wait.
         """
         self.timeout = timeout or self.DEFAULT_TIMEOUT
         self.max_retries = max_retries or self.MAX_RETRIES
         self.cache_size = cache_size
+        self.respect_retry_after = respect_retry_after
 
         # Set up a session with retry capabilities
         self.session = requests.Session()
@@ -46,6 +56,7 @@ class PubChemClient:
             total=self.max_retries,
             backoff_factor=self.BACKOFF_FACTOR,
             status_forcelist=[429, 500, 502, 503, 504],
+            respect_retry_after_header=respect_retry_after,
         )
         adapter = HTTPAdapter(max_retries=retry_strategy)
         self.session.mount("http://", adapter)
@@ -119,15 +130,20 @@ class PubChemClient:
         # 7. Default: chemical name
         return "name"
 
-    def _query_by_cid(self, cid: str) -> Optional[str]:
+    def _query_by_cid(self, cid: str, raise_on_error: bool = False) -> Optional[str]:
         """
         Retrieve the canonical SMILES for a compound by its PubChem CID.
 
         Args:
             cid (str): The PubChem Compound ID.
+            raise_on_error (bool): Re-raise network errors instead of returning
+                None, so callers can tell "PubChem is down" from "not found".
 
         Returns:
             Optional[str]: The canonical SMILES string if found, None otherwise.
+
+        Raises:
+            RequestException: Only when raise_on_error is True and the request fails.
         """
         if not cid.isdigit():
             logger.error(f"Invalid CID format: {cid}")
@@ -142,10 +158,12 @@ class PubChemClient:
             return data["PropertyTable"]["Properties"][0]["SMILES"]
         except (RequestException, KeyError, IndexError) as e:
             logger.error(f"Error querying by CID {cid}: {str(e)}")
+            if raise_on_error and isinstance(e, RequestException):
+                raise
             return None
 
     def _get_cids_by_identifier(
-        self, identifier: str, input_type: str
+        self, identifier: str, input_type: str, raise_on_error: bool = False
     ) -> Optional[List[str]]:
         """
         Get CIDs for a given identifier based on its type.
@@ -153,9 +171,14 @@ class PubChemClient:
         Args:
             identifier (str): The chemical identifier
             input_type (str): The type of identifier
+            raise_on_error (bool): Re-raise network errors instead of returning
+                None, so callers can tell "PubChem is down" from "not found".
 
         Returns:
             Optional[List[str]]: List of CIDs if found, None otherwise
+
+        Raises:
+            RequestException: Only when raise_on_error is True and the request fails.
         """
         try:
             if input_type == "CID":
@@ -205,9 +228,102 @@ class PubChemClient:
 
         except (RequestException, IndexError) as e:
             logger.error(f"Error getting CIDs for {identifier}: {str(e)}")
+            if raise_on_error and isinstance(e, RequestException):
+                raise
             return None
 
         return None
+
+    def get_cids(
+        self,
+        identifier: str,
+        input_type: Optional[str] = None,
+        raise_on_error: bool = False,
+    ) -> Optional[List[str]]:
+        """
+        Public wrapper around the CID lookup for a chemical identifier.
+
+        Args:
+            identifier (str): The chemical identifier.
+            input_type (str, optional): The identifier type. Detected when omitted.
+            raise_on_error (bool): Re-raise network errors instead of returning None.
+
+        Returns:
+            Optional[List[str]]: Up to ten CIDs if found, None otherwise.
+
+        Raises:
+            RequestException: Only when raise_on_error is True and the request fails.
+        """
+        if not identifier or not isinstance(identifier, str):
+            return None
+        identifier = identifier.strip()
+        input_type = input_type or self.detect_input_type(identifier)
+        return self._get_cids_by_identifier(
+            identifier,
+            input_type,
+            raise_on_error=raise_on_error,
+        )
+
+    def get_smiles_by_cid(
+        self, cid: str, raise_on_error: bool = False
+    ) -> Optional[str]:
+        """
+        Public wrapper that retrieves the canonical SMILES of a single CID.
+
+        Args:
+            cid (str): The PubChem Compound ID.
+            raise_on_error (bool): Re-raise network errors instead of returning None.
+
+        Returns:
+            Optional[str]: The canonical SMILES string if found, None otherwise.
+
+        Raises:
+            RequestException: Only when raise_on_error is True and the request fails.
+        """
+        return self._query_by_cid(str(cid), raise_on_error=raise_on_error)
+
+    def get_properties_by_cids(
+        self,
+        cids: List[str],
+        properties: Optional[List[str]] = None,
+        raise_on_error: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """
+        Retrieve properties for several CIDs in a single PUG REST request.
+
+        Fetching candidates one by one would mean one HTTP round trip per CID,
+        so they are batched into one request instead.
+
+        Args:
+            cids (List[str]): The PubChem Compound IDs.
+            properties (List[str], optional): Property names to request.
+                Defaults to ["SMILES", "Title"].
+            raise_on_error (bool): Re-raise network errors instead of returning [].
+
+        Returns:
+            List[Dict[str, Any]]: One dict per compound as returned by PubChem,
+                including the "CID" key. Empty list when the request fails.
+
+        Raises:
+            RequestException: Only when raise_on_error is True and the request fails.
+        """
+        if not cids:
+            return []
+
+        properties = properties or ["SMILES", "Title"]
+        cid_list = ",".join(str(cid) for cid in cids)
+        url = f"{self.BASE_URL}/cid/{quote(cid_list, safe=',')}/property/{','.join(properties)}/JSON"
+
+        try:
+            response = self.session.get(url, timeout=self.timeout)
+            response.raise_for_status()
+            data = response.json()
+            return data["PropertyTable"]["Properties"]
+        except (RequestException, KeyError, IndexError, ValueError) as e:
+            logger.error(f"Error getting properties for CIDs {cid_list}: {str(e)}")
+            if raise_on_error and isinstance(e, RequestException):
+                raise
+            return []
 
     def _query_by_inchi(self, inchi: str) -> Optional[str]:
         """

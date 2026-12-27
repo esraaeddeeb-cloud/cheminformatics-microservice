@@ -14,6 +14,7 @@ from fastapi import APIRouter
 from fastapi import Body
 from fastapi import HTTPException
 from fastapi import Query
+from fastapi import Request
 from fastapi import status
 from fastapi.responses import JSONResponse
 from fastapi.responses import Response
@@ -23,6 +24,7 @@ from rdkit.Chem.EnumerateStereoisomers import (
     EnumerateStereoisomers,
 )
 
+from app.limiter import limiter
 from app.modules.all_descriptors import get_tanimoto_similarity
 from app.modules.classyfire import classify
 from app.modules.classyfire import result
@@ -32,7 +34,11 @@ from app.modules.fix_radicals import fixradicals
 from app.modules.npscorer import get_np_score
 from app.modules.toolkits.cdk_wrapper import get_CDK_HOSE_codes
 from app.modules.toolkits.cdk_wrapper import get_tanimoto_similarity_CDK
+from app.exception_handlers import AmbiguousIdentifierException
+from app.modules.input_resolver import describe_resolution
+from app.modules.input_resolver import resolve_identifier
 from app.routers.params import AUTO_DETECT_PARAM
+from app.routers.params import RESOLVE_NAMES_PARAM
 from app.modules.toolkits.helpers import parse_input
 from app.modules.toolkits.helpers import parse_structure_query
 from app.modules.toolkits.helpers import resolve_input_smiles
@@ -75,6 +81,7 @@ from app.schemas.chemblstandardizer import SMILESValidationResult
 from app.schemas.classyfire import ClassyFireJob
 from app.schemas.classyfire import ClassyFireResult
 from app.schemas.pubchem_schema import PubChemResponse
+from app.schemas.resolve_schema import ResolveIdentifierResponse
 from app.schemas.coconut import COCONUTPreprocessingModel
 from app.schemas.error import BadRequestModel
 from app.schemas.error import ErrorResponse
@@ -151,6 +158,7 @@ def get_stereoisomers(
         },
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """For a given SMILES string this function enumerates all possible.
 
@@ -165,7 +173,9 @@ def get_stereoisomers(
     Raises:
     - ValueError: If the SMILES string is not provided or is invalid.
     """
-    mol = parse_structure_query(smiles, "rdkit", auto_detect)
+    mol = parse_structure_query(
+        smiles, "rdkit", auto_detect, resolve_names=resolve_names
+    )
     if mol:
         isomers = tuple(EnumerateStereoisomers(mol))
         smilesArray = []
@@ -212,6 +222,7 @@ def get_descriptors(
         description="Cheminformatics toolkit used in the backend",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Generates standard descriptors for the input molecule (SMILES).
 
@@ -229,7 +240,7 @@ def get_descriptors(
     Raises:
     - None
     """
-    resolved_smiles = resolve_input_smiles(smiles, auto_detect)
+    resolved_smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
     data = get_COCONUT_descriptors(resolved_smiles, toolkit)
     if format == "html":
         if toolkit == "all":
@@ -382,6 +393,7 @@ def hose_codes(
         description="Determines whether to include information about ring sizes",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Generates HOSE codes for a given SMILES string.
 
@@ -401,10 +413,14 @@ def hose_codes(
     - ValueError: If the SMILES string is not provided or is invalid.
     """
     if toolkit == "cdk":
-        mol = parse_structure_query(smiles, "cdk", auto_detect)
+        mol = parse_structure_query(
+            smiles, "cdk", auto_detect, resolve_names=resolve_names
+        )
         hose_codes = get_CDK_HOSE_codes(mol, spheres, ringsize)
     elif toolkit == "rdkit":
-        mol = parse_structure_query(smiles, "rdkit", auto_detect)
+        mol = parse_structure_query(
+            smiles, "rdkit", auto_detect, resolve_names=resolve_names
+        )
         hose_codes = get_rdkit_HOSE_codes(mol, spheres)
 
     if hose_codes:
@@ -541,6 +557,7 @@ def check_errors(
         description="Flag indicating whether to fix the issues by standardizing the SMILES.",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Check a given SMILES string and the represented structure for issues and.
 
@@ -567,7 +584,7 @@ def check_errors(
     - If the SMILES string contains spaces, they will be replaced with "+" characters before processing.
     - If the SMILES string cannot be read, the function returns the string "Error reading SMILES string, check again."
     """
-    smiles = resolve_input_smiles(smiles, auto_detect)
+    smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
     mol = Chem.MolFromSmiles(smiles, sanitize=False)
     if mol:
         mol_block = Chem.MolToMolBlock(mol)
@@ -631,6 +648,7 @@ def np_likeness_score(
         },
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Calculates the natural product likeness score based on the RDKit.
 
@@ -645,7 +663,9 @@ def np_likeness_score(
     Raises:
     - ValueError: If the SMILES string is not provided or is invalid.
     """
-    mol = parse_structure_query(smiles, "rdkit", auto_detect)
+    mol = parse_structure_query(
+        smiles, "rdkit", auto_detect, resolve_names=resolve_names
+    )
     try:
         np_score = get_np_score(mol)
         if np_score:
@@ -704,6 +724,7 @@ def tanimoto_similarity(
         title="radius size - ECFP",
         description="ECFP 2/4/6 are allowed for using CDK Circular fingerprinter and for MAPC default is radius 2 and permutations 2048. The default is 6",
     ),
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Calculate the Tanimoto similarity index for a pair of SMILES strings.
 
@@ -715,6 +736,8 @@ def tanimoto_similarity(
         fingerprinter (Literal["RDKit", "Atompairs", "MACCS","Pubchem","ECFP"]): The molecule fingerprint generation algorithm to use for RDKit (supports: "RDKit", "Atompairs", "MACCS" and "ECFP") and CDK (supports: "Pubchem" and"ECFP").
         nBits (int, optional): The number of bits for fingerprint vectors in RDKit. Ignored for MACCS keys. Defaults to 2048.
         radius (int, optional): The radius size for ECFP (Circular Fingerprints) when using CDK. Defaults to 6.
+        resolve_names (bool, optional): Resolve each comma-separated entry from a
+            name, formula or other identifier. Defaults to False.
 
     Returns:
         The Tanimoto similarity index as a floating-point value.
@@ -724,6 +747,14 @@ def tanimoto_similarity(
     """
 
     molecules = [m.strip() for m in smiles.split(",")]
+
+    if resolve_names and len(molecules) >= 2:
+        # Resolved outside the try blocks below so that an unresolvable name
+        # keeps its own error message instead of "Error reading SMILES string".
+        molecules = [
+            resolve_input_smiles(molecule, False, True) for molecule in molecules
+        ]
+        smiles = ",".join(molecules)
 
     if len(molecules) < 2:
         raise HTTPException(
@@ -818,6 +849,7 @@ def coconut_preprocessing(
         description="Flag indicating whether to generate COCONUT descriptors for a given molecule",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Generates an Input JSON file with information on different molecular.
 
@@ -834,7 +866,7 @@ def coconut_preprocessing(
     - HTTPException: If there is an error reading the SMILES string.
     """
     try:
-        resolved_smiles = resolve_input_smiles(smiles, auto_detect)
+        resolved_smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
         data = get_COCONUT_preprocessing(resolved_smiles, _3d_mol, descriptors)
         if data:
             return data
@@ -883,6 +915,7 @@ async def classyfire_classify(
         },
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Generate ClassyFire-based classifications using SMILES as input.
 
@@ -899,7 +932,7 @@ async def classyfire_classify(
     - ClassyFire is a chemical taxonomy classification tool that predicts the chemical class and subclass of a compound based on its structural features.
     - This service pings the http://classyfire.wishartlab.com server for information retrieval.
     """
-    resolved_smiles = resolve_input_smiles(smiles, auto_detect)
+    resolved_smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
     if resolved_smiles:
         classification_data = await classify(resolved_smiles)
         if classification_data:
@@ -1368,6 +1401,7 @@ def get_functional_groups(
         },
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """For a given SMILES string this function generates a list of identified.
 
@@ -1382,7 +1416,9 @@ def get_functional_groups(
     Raises:
     - ValueError: If the SMILES string is not provided or is invalid.
     """
-    mol = parse_structure_query(smiles, "rdkit", auto_detect)
+    mol = parse_structure_query(
+        smiles, "rdkit", auto_detect, resolve_names=resolve_names
+    )
     if mol:
         try:
             f_groups = get_ertl_functional_groups(mol)
@@ -1427,8 +1463,11 @@ def get_standardized_tautomer_smiles(
         },
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
-    mol = parse_structure_query(smiles, "rdkit", auto_detect)
+    mol = parse_structure_query(
+        smiles, "rdkit", auto_detect, resolve_names=resolve_names
+    )
     if mol:
         standardized_smiles = get_standardized_tautomer(mol)
         return standardized_smiles
@@ -1468,6 +1507,7 @@ def fix_radicals_endpoint(
         },
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Fix radicals (single electrons) in molecules using CDK.
 
@@ -1518,7 +1558,9 @@ def fix_radicals_endpoint(
 
     try:
         # Parse input using CDK (required for radical perception)
-        mol = parse_structure_query(smiles, "cdk", auto_detect)
+        mol = parse_structure_query(
+            smiles, "cdk", auto_detect, resolve_names=resolve_names
+        )
         if mol is None:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -1544,6 +1586,106 @@ def fix_radicals_endpoint(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Processing error",
         )
+
+
+@router.get(
+    "/resolve",
+    summary="Resolve a chemical identifier (name, formula, CAS, CID, InChI, SMILES) to a structure",
+    responses={
+        200: {
+            "description": "Successful response",
+            "model": ResolveIdentifierResponse,
+        },
+        400: {"description": "Bad Request", "model": BadRequestModel},
+        404: {"description": "Not Found", "model": NotFoundModel},
+        422: {"description": "Unprocessable Entity", "model": ErrorResponse},
+        503: {"description": "Resolution service unavailable", "model": ErrorResponse},
+    },
+)
+@limiter.limit("30/minute")
+def resolve_chemical_identifier(
+    request: Request,
+    identifier: str = Query(
+        title="Chemical identifier",
+        max_length=5000,
+        description=(
+            "SMILES, InChI, SELFIES, systematic IUPAC name, trade or common "
+            "name, molecular formula, CAS number, PubChem CID or InChIKey."
+        ),
+        openapi_examples={
+            "example1": {
+                "summary": "Example: Trade name",
+                "value": "Panadol",
+            },
+            "example2": {
+                "summary": "Example: Common name",
+                "value": "aspirin",
+            },
+            "example3": {
+                "summary": "Example: Molecular formula (ambiguous)",
+                "value": "C9H8O4",
+            },
+            "example4": {
+                "summary": "Example: CAS number",
+                "value": "50-78-2",
+            },
+        },
+    ),
+    use_pubchem: bool = Query(
+        default=True,
+        description=(
+            "When false, resolution stays offline: only structure formats and "
+            "systematic IUPAC names (OPSIN) are accepted, with no PubChem call."
+        ),
+    ),
+):
+    """Resolve a chemical identifier to a SMILES string.
+
+    Resolution order: structure formats (SMILES, InChI, SELFIES, molblock, XYZ)
+    -> OPSIN for systematic IUPAC names -> PubChem for trade and common names,
+    molecular formulas, CAS numbers, CIDs and InChIKeys.
+
+    Resolve once here and send the resulting SMILES to the other endpoints: that
+    keeps the external lookup out of every subsequent call.
+
+    Parameters:
+    - **identifier**: required (query): The chemical identifier to resolve.
+    - **use_pubchem**: optional (query): Allow the PubChem fallback. Default true.
+
+    Returns:
+    - ResolveIdentifierResponse: The resolved SMILES and where it came from. An
+      identifier matching several compounds (e.g. a molecular formula) returns
+      ambiguous=true with the candidate list and no SMILES, so the caller picks
+      the intended compound instead of a silent first match.
+
+    Raises:
+    - HTTPException 422: The identifier could not be resolved.
+    - HTTPException 503: PubChem could not be reached.
+    """
+    if not identifier or not identifier.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Chemical identifier is required",
+        )
+
+    try:
+        result = resolve_identifier(identifier, use_pubchem)
+    except AmbiguousIdentifierException as exc:
+        return JSONResponse(
+            content={
+                "input": exc.identifier,
+                "input_type": exc.input_type,
+                "resolved_from": None,
+                "smiles": None,
+                "cid": None,
+                "pubchem_link": None,
+                "ambiguous": True,
+                "total_matches": exc.total_matches,
+                "candidates": exc.candidates,
+            },
+        )
+
+    return JSONResponse(content=describe_resolution(result))
 
 
 @router.get(

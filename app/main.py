@@ -23,8 +23,17 @@ from .routers import chem
 from .routers import converters
 from .routers import depict
 from .routers import tools
+from app.exception_handlers import ambiguous_identifier_exception_handler
+from app.exception_handlers import AmbiguousIdentifierException
+from app.exception_handlers import identifier_resolution_exception_handler
+from app.exception_handlers import IdentifierResolutionException
 from app.exception_handlers import input_exception_handler
 from app.exception_handlers import InvalidInputException
+from app.exception_handlers import resolver_unavailable_exception_handler
+from app.exception_handlers import ResolverUnavailableException
+from app.modules.input_resolver import begin_resolution_record
+from app.modules.input_resolver import current_resolution_headers
+from app.modules.input_resolver import reset_resolution_record
 from app.schemas import HealthCheck
 
 # Import OCSR router if necessary
@@ -112,6 +121,26 @@ _raw_origins = os.getenv("ALLOWED_ORIGINS", "*")
 origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
 
 
+class InputResolutionHeadersMiddleware(BaseHTTPMiddleware):
+    """Report identifier resolution on the response.
+
+    When a request resolves a name, formula or other identifier to a structure
+    (``resolve_names=true``), the resolution is reported in X-Resolved-* headers
+    rather than in the response body, so no existing response shape changes and
+    the information is available for image and plain text responses as well.
+    """
+
+    async def dispatch(self, request: Request, call_next) -> Response:
+        token = begin_resolution_record()
+        try:
+            response = await call_next(request)
+            for header, value in current_resolution_headers().items():
+                response.headers[header] = value
+            return response
+        finally:
+            reset_resolution_record(token)
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         response = await call_next(request)
@@ -123,6 +152,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(InputResolutionHeadersMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -130,6 +160,13 @@ app.add_middleware(
     allow_credentials=False if origins == ["*"] else True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=[
+        "X-Resolved-Input",
+        "X-Resolved-Smiles",
+        "X-Resolved-Type",
+        "X-Resolved-From",
+        "X-Resolved-CID",
+    ],
 )
 
 # register exception handlers
@@ -138,6 +175,18 @@ for sub_app in app.routes:
         sub_app.app.add_exception_handler(
             InvalidInputException,
             input_exception_handler,
+        )
+        sub_app.app.add_exception_handler(
+            IdentifierResolutionException,
+            identifier_resolution_exception_handler,
+        )
+        sub_app.app.add_exception_handler(
+            AmbiguousIdentifierException,
+            ambiguous_identifier_exception_handler,
+        )
+        sub_app.app.add_exception_handler(
+            ResolverUnavailableException,
+            resolver_unavailable_exception_handler,
         )
 
 
