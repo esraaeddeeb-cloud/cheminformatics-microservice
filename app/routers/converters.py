@@ -20,6 +20,11 @@ from fastapi.responses import Response
 
 # Use the shared limiter instance
 from app.limiter import limiter
+from app.exception_handlers import AmbiguousIdentifierException
+from app.exception_handlers import IdentifierResolutionException
+from app.exception_handlers import ResolverUnavailableException
+from app.modules.input_resolver import BatchResolutionBudget
+from app.modules.input_resolver import resolution_error_message
 from rdkit import Chem
 
 # Schema imports
@@ -53,6 +58,7 @@ from app.modules.toolkits.cdk_wrapper import get_CXSMILES
 from app.modules.toolkits.cdk_wrapper import get_InChI
 from app.modules.toolkits.cdk_wrapper import get_smiles_opsin
 from app.routers.params import AUTO_DETECT_PARAM
+from app.routers.params import RESOLVE_NAMES_BATCH_PARAM
 from app.routers.params import RESOLVE_NAMES_PARAM
 from app.modules.toolkits.helpers import STRUCTURE_INPUT_FORMATS
 from app.modules.toolkits.helpers import detect_input_format
@@ -1094,6 +1100,7 @@ def batch_convert(
         default="cdk",
         description="Cheminformatics toolkit to use for conversion",
     ),
+    resolve_names: bool = RESOLVE_NAMES_BATCH_PARAM,
 ):
     """Batch convert chemical structures to various formats.
 
@@ -1117,6 +1124,10 @@ def batch_convert(
         - Supported values: "smiles", "canonicalsmiles", "inchi", "inchikey", "selfies", "cxsmiles", "smarts", "mol2d", "mol3d".
     - **toolkit**: optional (str): Toolkit to use for conversion.
         - Supported values: "cdk" (default), "rdkit", "openbabel".
+    - **resolve_names**: optional (bool): Also accept a trade or common name, a
+        molecular formula, a CAS number, a PubChem CID or an InChIKey for an
+        entry that carries no "input_format". An entry with an explicit
+        "input_format" is read as that format, exactly as before.
 
     Returns:
     - JSON object containing conversion results and summary.
@@ -1128,6 +1139,7 @@ def batch_convert(
     results = []
     success_count = 0
     failure_count = 0
+    budget = BatchResolutionBudget() if resolve_names else None
 
     # Convert dict to our expected format
     inputs = []
@@ -1143,13 +1155,27 @@ def batch_convert(
             if not value:
                 raise ValueError("Missing required field: value")
 
-            if not input_format:
-                input_format = detect_input_format(value)
+            if budget is not None and not input_format:
+                # An entry that names its format is read as that format; only an
+                # entry that leaves it open goes through the resolver.
+                try:
+                    resolved = budget.resolve(value)
+                except (
+                    AmbiguousIdentifierException,
+                    IdentifierResolutionException,
+                    ResolverUnavailableException,
+                ) as exc:
+                    raise ValueError(resolution_error_message(exc)) from None
+                smiles = resolved.smiles
+                input_format = resolved.input_type
+            else:
+                if not input_format:
+                    input_format = detect_input_format(value)
 
-            if input_format.lower() not in STRUCTURE_INPUT_FORMATS:
-                raise ValueError(f"Unsupported input format: {input_format}")
+                if input_format.lower() not in STRUCTURE_INPUT_FORMATS:
+                    raise ValueError(f"Unsupported input format: {input_format}")
 
-            smiles = input_to_smiles(value, input_format)
+                smiles = input_to_smiles(value, input_format)
 
             # Now convert SMILES to the desired output format
             output_value = ""

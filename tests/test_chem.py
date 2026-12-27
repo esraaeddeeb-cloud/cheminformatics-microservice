@@ -622,6 +622,85 @@ def test_all_filters_veber(test_smiles):
     assert isinstance(data, list)
 
 
+@pytest.mark.parametrize(
+    "smiles, expected_flags",
+    [
+        # Ibuprofen passes Veber, REOS and Ghose; it is too lipophilic for the
+        # fragment-sized Rule of 3.
+        ("CC(C)CC1=CC=C(C=C1)C(C)C(=O)O", ["T", "T", "T", "T", "T", "F"]),
+        # Caffeine is below the REOS and Ghose weight ranges.
+        ("CN1C=NC2=C1C(=O)N(C(=O)N2C)C", ["T", "T", "T", "F", "F", "T"]),
+    ],
+)
+def test_all_filters_reports_the_rule_filters_truthfully(smiles, expected_flags):
+    """Veber, REOS, Ghose and Rule of 3 return a bool.
+
+    They used to be compared against the string "True", which never matched, so
+    every molecule was reported as failing all four.
+    """
+    response = client.post(
+        "/latest/chem/all_filters",
+        data=smiles,
+        params={
+            "pains": "true",
+            "lipinski": "true",
+            "veber": "true",
+            "reos": "true",
+            "ghose": "true",
+            "ruleofthree": "true",
+            "filterOperator": "OR",
+        },
+        headers={"Content-Type": "text/plain"},
+    )
+
+    assert response.status_code == 200
+    line = response.json()[0]
+    flags = [flag.strip() for flag in line.split(" : ")[1].split(",")]
+    # PAINS, Lipinski, Veber, REOS, Ghose, Rule of 3, then the three scores.
+    assert flags[:6] == expected_flags
+
+
+@pytest.mark.parametrize(
+    "nplikeness, expected",
+    [
+        # The default range starts with a minus sign: splitting on "-" used to
+        # drop the filter, leaving its column empty.
+        ("-5-5", "T"),
+        ("0-10", "T"),
+        ("-5--1", "F"),
+    ],
+)
+def test_all_filters_applies_a_negative_score_range(nplikeness, expected):
+    """Ethanol's NP-likeness is about 0.6, inside -5 to 5 and outside -5 to -1."""
+    response = client.post(
+        "/latest/chem/all_filters",
+        data="CCO",
+        params={"nplikeness": nplikeness, "filterOperator": "OR"},
+        headers={"Content-Type": "text/plain"},
+    )
+
+    assert response.status_code == 200
+    flags = [flag.strip() for flag in response.json()[0].split(" : ")[1].split(",")]
+    # PAINS, Lipinski, Veber, REOS, Ghose, Rule of 3, QED, SA score, NP-likeness.
+    assert len(flags) == 9
+    assert flags[8] == expected
+
+
+def test_all_filters_detailed_reports_np_likeness():
+    """The detailed endpoint dropped the filter for the same reason."""
+    response = client.post(
+        "/latest/chem/all_filters_detailed",
+        data="CCO",
+        params={"nplikeness": "-5-5"},
+        headers={"Content-Type": "text/plain"},
+    )
+
+    assert response.status_code == 200
+    filters = response.json()["results"][0]["filters"]
+    assert filters["np_likeness"]["passes"] is True
+    assert filters["np_likeness"]["range"] == "-5.0-5.0"
+
+
 def test_all_filters_reos(test_smiles):
     """Test all_filters endpoint with REOS filter."""
     response = client.post(
