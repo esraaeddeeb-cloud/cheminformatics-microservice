@@ -26,7 +26,11 @@ class PubChemClient:
     BACKOFF_FACTOR = 0.5
 
     def __init__(
-        self, timeout: int = None, max_retries: int = None, cache_size: int = 128
+        self,
+        timeout: int = None,
+        max_retries: int = None,
+        cache_size: int = 128,
+        respect_retry_after: bool = True,
     ):
         """
         Initialize the PubChem client.
@@ -35,10 +39,16 @@ class PubChemClient:
             timeout (int, optional): Request timeout in seconds. Defaults to DEFAULT_TIMEOUT.
             max_retries (int, optional): Maximum number of retries for failed requests. Defaults to MAX_RETRIES.
             cache_size (int, optional): Size of the LRU cache. Defaults to 128.
+            respect_retry_after (bool, optional): Whether to wait for the
+                Retry-After header PubChem sends with a 503. Defaults to True.
+                Set it to False where a bounded response time matters more than
+                a successful retry: PubChem asks for 30 seconds, which is longer
+                than a caller behind a UI button can wait.
         """
         self.timeout = timeout or self.DEFAULT_TIMEOUT
         self.max_retries = max_retries or self.MAX_RETRIES
         self.cache_size = cache_size
+        self.respect_retry_after = respect_retry_after
 
         # Set up a session with retry capabilities
         self.session = requests.Session()
@@ -46,6 +56,7 @@ class PubChemClient:
             total=self.max_retries,
             backoff_factor=self.BACKOFF_FACTOR,
             status_forcelist=[429, 500, 502, 503, 504],
+            respect_retry_after_header=respect_retry_after,
         )
         adapter = HTTPAdapter(max_retries=retry_strategy)
         self.session.mount("http://", adapter)

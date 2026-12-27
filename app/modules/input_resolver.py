@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 # One PubChem request may not take longer than this.  The resolver sits behind
 # a button in the UI, so a long retry chain is worse than a clean failure.
-RESOLVER_TIMEOUT = 6
+RESOLVER_TIMEOUT = 5
 RESOLVER_MAX_RETRIES = 1
 # Successful resolutions are stable, so cache them: an endpoint that resolves
 # the same identifier twice in one request (e.g. /convert/inchi) then makes a
@@ -64,6 +64,10 @@ _resolver_client = PubChemClient(
     timeout=RESOLVER_TIMEOUT,
     max_retries=RESOLVER_MAX_RETRIES,
     cache_size=RESOLVER_CACHE_SIZE,
+    # PubChem answers an overloaded or throttled request with "Retry-After: 30".
+    # Waiting that long would hang the caller, so fail fast instead and let the
+    # client retry: the worst case stays at roughly two timeouts.
+    respect_retry_after=False,
 )
 
 

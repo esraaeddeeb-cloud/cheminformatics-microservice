@@ -76,8 +76,10 @@ candidate list, since its job is to let a client offer the choice to the user.
 
 - An identifier PubChem does not know returns `422` with an explanatory message.
 - An unreachable PubChem returns `503` with `Retry-After`, never a `500`.
-- Each PubChem request times out after 6 seconds with a single retry, so a
-  request behind a UI button fails fast instead of hanging.
+- Each PubChem request times out after 5 seconds with a single retry, about 11
+  seconds in the worst case and typically 200–800 ms, so a request behind a UI
+  button fails fast instead of hanging. PubChem answers a throttled request with
+  `Retry-After: 30`; the resolver does not wait that long and reports `503`.
 - Successful resolutions are cached in process (1024 entries), so repeated
   lookups of the same identifier make no further network calls.
 
