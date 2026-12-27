@@ -53,6 +53,7 @@ from app.modules.toolkits.cdk_wrapper import get_CXSMILES
 from app.modules.toolkits.cdk_wrapper import get_InChI
 from app.modules.toolkits.cdk_wrapper import get_smiles_opsin
 from app.routers.params import AUTO_DETECT_PARAM
+from app.routers.params import RESOLVE_NAMES_PARAM
 from app.modules.toolkits.helpers import STRUCTURE_INPUT_FORMATS
 from app.modules.toolkits.helpers import detect_input_format
 from app.modules.toolkits.helpers import detect_input_format_with_confidence
@@ -174,6 +175,7 @@ def create2d_coordinates(
         description="Cheminformatics toolkit used in the backend",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Generates 2D Coordinates using the CDK Structure diagram.
 
@@ -191,21 +193,27 @@ def create2d_coordinates(
     - ValueError: If the SMILES string is not provided or is invalid.
     """
     if toolkit == "cdk":
-        mol = parse_structure_query(smiles, "cdk", auto_detect)
+        mol = parse_structure_query(
+            smiles, "cdk", auto_detect, resolve_names=resolve_names
+        )
         return Response(
             content=get_CDK_SDG_mol(mol).replace("$$$$\n", ""),
             media_type="text/plain",
         )
     elif toolkit == "rdkit":
-        mol = parse_structure_query(smiles, "rdkit", auto_detect)
+        mol = parse_structure_query(
+            smiles, "rdkit", auto_detect, resolve_names=resolve_names
+        )
         return Response(
             content=get_2d_mol(mol),
             media_type="text/plain",
         )
     else:
-        mol = parse_structure_query(smiles, "rdkit", auto_detect)
+        mol = parse_structure_query(
+            smiles, "rdkit", auto_detect, resolve_names=resolve_names
+        )
         if mol:
-            resolved_smiles = resolve_input_smiles(smiles, auto_detect)
+            resolved_smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
             return Response(
                 content=get_ob_mol(resolved_smiles),
                 media_type="text/plain",
@@ -248,6 +256,7 @@ def create3d_coordinates(
         description="Cheminformatics toolkit used in the backend",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Generates a random 3D conformer from SMILES using the specified molecule.
 
@@ -266,15 +275,19 @@ def create3d_coordinates(
     """
 
     if toolkit == "rdkit":
-        mol = parse_structure_query(smiles, "rdkit", auto_detect)
+        mol = parse_structure_query(
+            smiles, "rdkit", auto_detect, resolve_names=resolve_names
+        )
         return Response(
             content=get_3d_conformers(mol, depict=False),
             media_type="text/plain",
         )
     elif toolkit == "openbabel":
-        mol = parse_structure_query(smiles, "rdkit", auto_detect)
+        mol = parse_structure_query(
+            smiles, "rdkit", auto_detect, resolve_names=resolve_names
+        )
         if mol:
-            resolved_smiles = resolve_input_smiles(smiles, auto_detect)
+            resolved_smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
             return Response(
                 content=get_ob_mol(resolved_smiles, threeD=True),
                 media_type="text/plain",
@@ -398,6 +411,7 @@ def smiles_to_iupac_name(
         description="Naming tier. pin (default) returns only verified Preferred IUPAC Names; valid and best-effort also return other checked names.",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Generate an IUPAC name from SMILES using Orthonym.
 
@@ -424,7 +438,9 @@ def smiles_to_iupac_name(
         # ponytail: fresh engine per call (about 10 ms); name_tiered keeps per-call state on the instance, so a shared one is not thread-safe. Use one per thread if this cost matters.
         # _emit_tier_flags is the tier contract Orthonym's own CLI uses; private, so recheck it when bumping the pin.
         engine = Orthonym(**_emit_tier_flags(tier))
-        row = engine.name_tiered(resolve_input_smiles(smiles, auto_detect))
+        row = engine.name_tiered(
+            resolve_input_smiles(smiles, auto_detect, resolve_names)
+        )
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid SMILES")
     except Exception:
@@ -472,6 +488,7 @@ def smiles_canonicalise(
         description="Cheminformatics toolkit used in the backend",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Canonicalizes a given SMILES string according to the allowed toolkits.
 
@@ -487,12 +504,16 @@ def smiles_canonicalise(
     - ValueError: If the SMILES string is empty or contains invalid characters.
     - ValueError: If an unsupported toolkit option is provided.
     """
-    resolved_smiles = resolve_input_smiles(smiles, auto_detect)
+    resolved_smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
     if toolkit == "cdk":
-        mol = parse_structure_query(smiles, "cdk", auto_detect)
+        mol = parse_structure_query(
+            smiles, "cdk", auto_detect, resolve_names=resolve_names
+        )
         return str(get_canonical_SMILES(mol))
     elif toolkit == "rdkit":
-        mol = parse_structure_query(smiles, "rdkit", auto_detect)
+        mol = parse_structure_query(
+            smiles, "rdkit", auto_detect, resolve_names=resolve_names
+        )
         return str(Chem.MolToSmiles(mol, kekuleSmiles=True))
     elif toolkit == "openbabel":
         smiles = get_ob_canonical_SMILES(resolved_smiles)
@@ -533,6 +554,7 @@ def smiles_to_cxsmiles(
         description="Cheminformatics toolkit used in the backend",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Convert SMILES to CXSMILES.
 
@@ -555,12 +577,16 @@ def smiles_to_cxsmiles(
     - CXSMILES is a Chemaxon Extended SMILES which is used for storing special features of the molecules after the SMILES string.
     """
     if toolkit == "cdk":
-        mol = parse_structure_query(smiles, "cdk", auto_detect)
+        mol = parse_structure_query(
+            smiles, "cdk", auto_detect, resolve_names=resolve_names
+        )
         cxsmiles = get_CXSMILES(mol)
         if cxsmiles:
             return str(cxsmiles)
     else:
-        mol = parse_structure_query(smiles, "rdkit", auto_detect)
+        mol = parse_structure_query(
+            smiles, "rdkit", auto_detect, resolve_names=resolve_names
+        )
         cxsmiles = get_rdkit_CXSMILES(mol)
         if cxsmiles:
             return str(cxsmiles)
@@ -600,6 +626,7 @@ def smiles_to_inchi(
         description="Cheminformatics toolkit used in the backend",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Convert SMILES to InChI.
 
@@ -615,14 +642,18 @@ def smiles_to_inchi(
     - ValueError: If the SMILES string is empty or contains invalid characters.
     - ValueError: If an unsupported toolkit option is provided.
     """
-    resolved_smiles = resolve_input_smiles(smiles, auto_detect)
+    resolved_smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
     if toolkit == "cdk":
-        mol = parse_structure_query(smiles, "cdk", auto_detect)
+        mol = parse_structure_query(
+            smiles, "cdk", auto_detect, resolve_names=resolve_names
+        )
         inchi = get_InChI(mol)
         if inchi:
             return str(inchi)
     elif toolkit == "rdkit":
-        mol = parse_structure_query(smiles, "rdkit", auto_detect)
+        mol = parse_structure_query(
+            smiles, "rdkit", auto_detect, resolve_names=resolve_names
+        )
         if mol:
             inchi = Chem.inchi.MolToInchi(mol)
             if inchi:
@@ -667,6 +698,7 @@ def smiles_to_inchikey(
         description="Cheminformatics toolkit used in the backend",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Convert SMILES to InChI-Key.
 
@@ -682,15 +714,19 @@ def smiles_to_inchikey(
     - ValueError: If the SMILES string is empty or contains invalid characters.
     - ValueError: If an unsupported toolkit option is provided.
     """
-    resolved_smiles = resolve_input_smiles(smiles, auto_detect)
+    resolved_smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
     if toolkit == "cdk":
-        mol = parse_structure_query(smiles, "cdk", auto_detect)
+        mol = parse_structure_query(
+            smiles, "cdk", auto_detect, resolve_names=resolve_names
+        )
         inchikey = get_InChI(mol, InChIKey=True)
         if inchikey:
             return str(inchikey)
 
     elif toolkit == "rdkit":
-        mol = parse_structure_query(smiles, "rdkit", auto_detect)
+        mol = parse_structure_query(
+            smiles, "rdkit", auto_detect, resolve_names=resolve_names
+        )
         if mol:
             inchikey = Chem.inchi.MolToInchiKey(mol)
             if inchikey:
@@ -731,6 +767,7 @@ def encode_selfies(
         },
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Generates SELFIES string for a given SMILES string.
 
@@ -747,7 +784,7 @@ def encode_selfies(
     - ValueError: If the SMILES string is empty or contains invalid characters.
     """
     try:
-        resolved_smiles = resolve_input_smiles(smiles, auto_detect)
+        resolved_smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
         selfies_e = sf.encoder(resolved_smiles)
         if selfies_e:
             return str(selfies_e)
@@ -797,6 +834,7 @@ def smiles_convert_to_formats(
         description="Cheminformatics toolkit used in the backend",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Convert SMILES to various molecular formats using different toolkits.
 
@@ -820,10 +858,12 @@ def smiles_convert_to_formats(
     - ValueError: If an unsupported toolkit option is provided.
     """
     try:
-        resolved_smiles = resolve_input_smiles(smiles, auto_detect)
+        resolved_smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
         if toolkit == "cdk":
             response = {}
-            mol = parse_structure_query(smiles, "cdk", auto_detect)
+            mol = parse_structure_query(
+                smiles, "cdk", auto_detect, resolve_names=resolve_names
+            )
             response["mol"] = get_CDK_SDG_mol(mol).replace("$$$$\n", "")
             response["canonicalsmiles"] = str(get_canonical_SMILES(mol))
             response["inchi"] = str(get_InChI(mol))
@@ -831,7 +871,9 @@ def smiles_convert_to_formats(
             return response
 
         elif toolkit == "rdkit":
-            mol = parse_structure_query(smiles, "rdkit", auto_detect)
+            mol = parse_structure_query(
+                smiles, "rdkit", auto_detect, resolve_names=resolve_names
+            )
             if mol:
                 response = {}
                 response["mol"] = Chem.MolToMolBlock(mol)
@@ -898,10 +940,13 @@ def smiles_to_smarts(
         description="Cheminformatics toolkit used in the backend",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
 
     if toolkit == "rdkit":
-        mol = parse_structure_query(smiles, "rdkit", auto_detect)
+        mol = parse_structure_query(
+            smiles, "rdkit", auto_detect, resolve_names=resolve_names
+        )
         if mol:
             smarts = Chem.MolToSmarts(mol)
             if smarts:

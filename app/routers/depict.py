@@ -15,6 +15,7 @@ from fastapi.templating import Jinja2Templates
 from app.modules.depiction import get_rdkit_depiction
 from app.modules.depiction_enhanced import get_cdk_depiction
 from app.routers.params import AUTO_DETECT_PARAM
+from app.routers.params import RESOLVE_NAMES_PARAM
 from app.modules.toolkits.helpers import parse_structure_query
 from app.modules.toolkits.helpers import resolve_input_smiles
 from app.modules.toolkits.openbabel_wrapper import get_ob_mol
@@ -156,6 +157,7 @@ def depict_2d_molecule(
         ),
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Generates a 2D depiction of a molecule using CDK or RDKit with the given.
 
@@ -219,7 +221,9 @@ def depict_2d_molecule(
                 get_cdk_depiction as get_cdk_depiction_basic,
             )
 
-            mol = parse_structure_query(smiles, "cdk", auto_detect)
+            mol = parse_structure_query(
+                smiles, "cdk", auto_detect, resolve_names=resolve_names
+            )
             depiction = get_cdk_depiction_basic(
                 mol,
                 [width, height],
@@ -232,7 +236,9 @@ def depict_2d_molecule(
                 hydrogen_display=hydrogen_display,
             )
         elif toolkit == "rdkit":
-            mol = parse_structure_query(smiles, "rdkit", auto_detect)
+            mol = parse_structure_query(
+                smiles, "rdkit", auto_detect, resolve_names=resolve_names
+            )
             depiction = get_rdkit_depiction(
                 mol,
                 [width, height],
@@ -290,6 +296,7 @@ def depict_3d_molecule(
         description="Cheminformatics toolkit used in the backend",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Generate 3D depictions of molecules using OpenBabel or RDKit.
 
@@ -311,13 +318,15 @@ def depict_3d_molecule(
     """
     try:
         if toolkit == "openbabel":
-            resolved_smiles = resolve_input_smiles(smiles, auto_detect)
+            resolved_smiles = resolve_input_smiles(smiles, auto_detect, resolve_names)
             content = {
                 "request": request,
                 "molecule": get_ob_mol(resolved_smiles, threeD=True, depict=True),
             }
         elif toolkit == "rdkit":
-            mol = parse_structure_query(smiles, "rdkit", auto_detect)
+            mol = parse_structure_query(
+                smiles, "rdkit", auto_detect, resolve_names=resolve_names
+            )
             content = {"request": request, "molecule": get_3d_conformers(mol)}
         else:
             raise HTTPException(
@@ -579,6 +588,7 @@ def depict_2d_molecule_enhanced(
         description="Whether to apply MDL V3000 HILITE highlighting from molecule properties.",
     ),
     auto_detect: bool = AUTO_DETECT_PARAM,
+    resolve_names: bool = RESOLVE_NAMES_PARAM,
 ):
     """Generate advanced 2D molecular depictions with comprehensive customization options.
 
@@ -697,7 +707,9 @@ def depict_2d_molecule_enhanced(
         # Generate depiction using CDK (only toolkit supported for enhanced features)
         # CDK's SmilesParser automatically handles CXSMILES (e.g., "CCO |ha:0,1|")
         # The highlighting is extracted internally via extract_cxsmiles_highlighting()
-        mol = parse_structure_query(smiles, "cdk", auto_detect)
+        mol = parse_structure_query(
+            smiles, "cdk", auto_detect, resolve_names=resolve_names
+        )
         if title:
             try:
                 from jpype import JClass
