@@ -35,9 +35,14 @@ from app.modules.npscorer import get_np_score
 from app.modules.toolkits.cdk_wrapper import get_CDK_HOSE_codes
 from app.modules.toolkits.cdk_wrapper import get_tanimoto_similarity_CDK
 from app.exception_handlers import AmbiguousIdentifierException
+from app.exception_handlers import IdentifierResolutionException
+from app.exception_handlers import ResolverUnavailableException
+from app.modules.input_resolver import BatchResolutionBudget
 from app.modules.input_resolver import describe_resolution
 from app.modules.input_resolver import resolve_identifier
+from app.modules.input_resolver import resolution_error_message
 from app.routers.params import AUTO_DETECT_PARAM
+from app.routers.params import RESOLVE_NAMES_BATCH_PARAM
 from app.routers.params import RESOLVE_NAMES_PARAM
 from app.modules.toolkits.helpers import parse_input
 from app.modules.toolkits.helpers import parse_structure_query
@@ -307,6 +312,7 @@ def get_multiple_descriptors(
         default="rdkit",
         description="Cheminformatics toolkit used in the backend",
     ),
+    resolve_names: bool = RESOLVE_NAMES_BATCH_PARAM,
 ):
     """Retrieve multiple descriptors for a list of SMILES strings.
 
@@ -314,6 +320,11 @@ def get_multiple_descriptors(
     - **SMILES**: required (query): Comma-separated list of SMILES strings.
     - **toolkit**: optional (query): Toolkit to use for descriptor calculation.
         - Supported values: "rdkit" / "cdk" (default), "rdkit".
+    - **resolve_names**: optional (query): Also accept a trade or common name, a
+        molecular formula, a CAS number, a PubChem CID or an InChIKey for each
+        entry. Each key of the response stays the entry as it was sent, and an
+        entry that cannot be resolved carries an "error" instead of its
+        descriptors, so one unknown name does not lose the whole list.
 
     Returns:
     - Union[Dict[str, Any], str]: If multiple SMILES are provided, return a dictionary with each SMILES as the key and the corresponding descriptors as the value. If only one SMILES is provided, returns an error message.
@@ -337,9 +348,25 @@ def get_multiple_descriptors(
         )
 
     descriptors_dict = {}
+    budget = BatchResolutionBudget() if resolve_names else None
 
     for molecule in molecules:
-        descriptors = get_COCONUT_descriptors(molecule, toolkit)
+        structure = molecule
+        if budget is not None:
+            try:
+                structure = budget.resolve(molecule).smiles
+            except (
+                AmbiguousIdentifierException,
+                IdentifierResolutionException,
+                ResolverUnavailableException,
+            ) as exc:
+                # Reported next to the entry: a list of twenty names should not
+                # be lost because one of them is unknown.
+                descriptors_dict[molecule] = {
+                    "error": resolution_error_message(exc),
+                }
+                continue
+        descriptors = get_COCONUT_descriptors(structure, toolkit)
         # print(type(descriptors))
         descriptors_dict[molecule] = descriptors
 
@@ -487,7 +514,9 @@ M  END""",
             suppl = Chem.SDMolSupplier()
             suppl.SetData(data.encode("utf-8"))
             if len(suppl) != 1 or suppl[0] is None:
-                raise ValueError("Expected exactly one valid molecule in the input SDF data.")
+                raise ValueError(
+                    "Expected exactly one valid molecule in the input SDF data."
+                )
             mol_data = suppl[0]
             mol = Chem.MolToMolBlock(mol_data)
             try:
@@ -1060,10 +1089,25 @@ def all_filter_molecules(
         title="Filter Operator",
         description="Logic for combining filter results: AND requires all selected filters to pass, OR requires at least one filter to pass",
     ),
+    resolve_names: bool = RESOLVE_NAMES_BATCH_PARAM,
 ):
     all_smiles = []
+    budget = BatchResolutionBudget() if resolve_names else None
     for item in io.StringIO(smiles_list):
         smiles = item.strip()
+        if budget is not None:
+            if not smiles:
+                continue
+            try:
+                smiles = budget.resolve(smiles).smiles
+            except (
+                AmbiguousIdentifierException,
+                IdentifierResolutionException,
+                ResolverUnavailableException,
+            ) as exc:
+                # Kept in the list, so the caller can see which line was lost.
+                all_smiles.append(f"{item.strip()} : {resolution_error_message(exc)}")
+                continue
         mol = parse_input(smiles, "rdkit", False)
         results = []
         results.append(smiles + ":")
@@ -1236,6 +1280,7 @@ def all_filter_molecules_detailed(
         title="Filter Operator",
         description="Logic for combining filter results: AND requires all selected filters to pass, OR requires at least one filter to pass",
     ),
+    resolve_names: bool = RESOLVE_NAMES_BATCH_PARAM,
 ):
     """
     Apply multiple chemical filters with detailed violation information.
@@ -1247,13 +1292,43 @@ def all_filter_molecules_detailed(
     - Clear indication of whether finding a match is good or bad for drug-likeness
 
     Returns detailed results for each molecule with pass/fail status and violation details.
+
+    With **resolve_names** enabled, an entry may also be a trade or common name,
+    a molecular formula, a CAS number, a PubChem CID or an InChIKey. A resolved
+    entry carries an extra "input" field with the text as it was sent, and an
+    entry that cannot be resolved is reported as invalid with its reason.
     """
     results = []
+    budget = BatchResolutionBudget() if resolve_names else None
 
     for item in io.StringIO(smiles_list):
         smiles = item.strip()
         if not smiles:
             continue
+
+        if budget is not None:
+            try:
+                resolved = budget.resolve(smiles)
+            except (
+                AmbiguousIdentifierException,
+                IdentifierResolutionException,
+                ResolverUnavailableException,
+            ) as exc:
+                results.append(
+                    {
+                        "smiles": smiles,
+                        "valid": False,
+                        "error": resolution_error_message(exc),
+                        "filters": {},
+                    }
+                )
+                continue
+            if resolved.resolved_from != "input":
+                original, smiles = smiles, resolved.smiles
+            else:
+                original = None
+        else:
+            original = None
 
         mol = parse_input(smiles, "rdkit", False)
         if not mol:
@@ -1274,6 +1349,8 @@ def all_filter_molecules_detailed(
             "overall_pass": False,
             "filter_passes": [],
         }
+        if original is not None:
+            molecule_result["input"] = original
 
         # Apply each requested filter with detailed information
         if pains:
