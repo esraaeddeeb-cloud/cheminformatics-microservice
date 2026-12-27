@@ -1106,7 +1106,11 @@ def all_filter_molecules(
                 ResolverUnavailableException,
             ) as exc:
                 # Kept in the list, so the caller can see which line was lost.
-                all_smiles.append(f"{item.strip()} : {resolution_error_message(exc)}")
+                # "ERROR: " marks it apart from a line of filter results, which
+                # is a list of T/F flags and scores.
+                all_smiles.append(
+                    f"{item.strip()} : ERROR: {resolution_error_message(exc)}"
+                )
                 continue
         mol = parse_input(smiles, "rdkit", False)
         results = []

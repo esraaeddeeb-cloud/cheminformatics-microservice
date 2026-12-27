@@ -109,7 +109,7 @@ to 5 seconds:
   the list still come back normally.
 - One entry that cannot be resolved never fails the whole batch. It is reported
   next to that entry: as its `error` value in `descriptors/multiple`, as a
-  `"<entry> : <reason>"` line in `all_filters`, as
+  `"<entry> : ERROR: <reason>"` line in `all_filters`, as
   `"valid": false` with an `error` in `all_filters_detailed`, and as
   `"success": false` with an `error` in `convert/batch`.
 - The `X-Resolved-*` headers are **not** sent for these endpoints: one header

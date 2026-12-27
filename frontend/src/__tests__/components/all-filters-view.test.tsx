@@ -92,6 +92,46 @@ describe("AllFiltersView (bento)", () => {
     expect(params?.resolve_names).toBe(true);
   });
 
+  it("explains an entry the server could not resolve", async () => {
+    vi.mocked(api.post).mockResolvedValueOnce({
+      data: [
+        "CCO : T, T, T, F, T, T, 0.41, 1.98, -0.12",
+        "Notacompound : ERROR: 'Notacompound' could not be resolved: PubChem has no compound for this name",
+      ],
+    });
+    renderView();
+    const options = screen.getByRole("region", { name: "Options" });
+    fireEvent.click(within(options).getByRole("switch", { name: /Accept names and formulas/i }));
+    fireEvent.change(screen.getByLabelText(/Molecule list/), {
+      target: { value: "CCO\nNotacompound" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Apply filters/i }));
+
+    const results = await screen.findByRole("region", { name: "Filter results" });
+    expect(within(results).getByText(/PubChem has no compound for this name/)).toBeInTheDocument();
+    expect(within(results).getByText("Not resolved")).toBeInTheDocument();
+    // The failed entry must not read as nine failed filters.
+    expect(within(results).getAllByLabelText("Fail")).toHaveLength(1);
+  });
+
+  it("explains a formula that matches several compounds", async () => {
+    vi.mocked(api.post).mockResolvedValueOnce({
+      data: [
+        "C9H8O4 : ERROR: 'C9H8O4' matches at least 1252 compounds in PubChem (Aspirin, Oxybenzone); send the SMILES of the one you mean",
+      ],
+    });
+    renderView();
+    const options = screen.getByRole("region", { name: "Options" });
+    fireEvent.click(within(options).getByRole("switch", { name: /Accept names and formulas/i }));
+    fireEvent.change(screen.getByLabelText(/Molecule list/), { target: { value: "C9H8O4" } });
+    fireEvent.click(screen.getByRole("button", { name: /Apply filters/i }));
+
+    const results = await screen.findByRole("region", { name: "Filter results" });
+    expect(within(results).getByText(/matches at least 1252 compounds/)).toBeInTheDocument();
+    expect(within(results).queryAllByLabelText("Fail")).toHaveLength(0);
+    expect(within(results).queryAllByLabelText("Pass")).toHaveLength(0);
+  });
+
   it("shows the detailed breakdown when detailed mode is on", async () => {
     renderView();
     fireEvent.click(screen.getByRole("switch", { name: /detailed violation/i }));

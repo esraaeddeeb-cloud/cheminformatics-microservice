@@ -740,8 +740,26 @@ class TestBatchEndpointsWithResolveNames:
 
         assert response.status_code == 200
         lines = response.json()
-        assert any(line.startswith("Notacompound : ") for line in lines)
+        assert any(line.startswith("Notacompound : ERROR: ") for line in lines)
         assert any("could not be resolved" in line for line in lines)
+
+    def test_all_filters_reports_an_ambiguous_formula(self, pubchem):
+        pubchem.get_cids.return_value = ["2244", "962", "5793"]
+        pubchem.get_properties_by_cids.return_value = [
+            {"CID": 2244, "SMILES": ASPIRIN_SMILES, "Title": "Aspirin"},
+        ]
+
+        response = client.post(
+            "/latest/chem/all_filters",
+            params={"resolve_names": True},
+            content="C9H8O4",
+            headers={"Content-Type": "text/plain"},
+        )
+
+        assert response.status_code == 200
+        line = response.json()[0]
+        assert line.startswith("C9H8O4 : ERROR: ")
+        assert "matches at least 3 compounds" in line
 
     def test_all_filters_detailed_keeps_the_original_input(self, named_compounds):
         response = client.post(

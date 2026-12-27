@@ -188,7 +188,8 @@ const AllFiltersView = () => {
 
         // Also set simple results for the table
         const simpleResults = detailedData.results.map((result) => {
-          if (!result.valid) return `${result.smiles} : ERROR`;
+          if (!result.valid)
+            return `${result.smiles} : ERROR: ${result.error ?? "Invalid structure"}`;
           const filterResults = Object.values(result.filters).map((f) => (f.passes ? "T" : "F"));
           return `${result.smiles} : ${filterResults.join(", ")}`;
         });
@@ -276,7 +277,8 @@ const AllFiltersView = () => {
     URL.revokeObjectURL(url);
   };
 
-  // "CCO : T, F, T, T, F, T, 0.5, 3.2, 1.1" -> SMILES plus one value per column
+  // "CCO : T, F, T, T, F, T, 0.5, 3.2, 1.1" -> SMILES plus one value per column.
+  // An entry the server could not use comes back as "<entry> : ERROR: <reason>".
   const parseFilterResult = (resultString: string) => {
     const resultArray: (boolean | string)[] = Array(9).fill("N/A");
     if (typeof resultString !== "string" || !resultString.includes(":")) {
@@ -284,9 +286,24 @@ const AllFiltersView = () => {
       return { smiles: resultString || "Invalid Data", results: resultArray };
     }
 
-    const parts = resultString.split(" : ");
-    const smiles = (parts[0] ?? "").trim();
-    const filterValues = (parts[1] || "").split(",").map((item) => item.trim());
+    const separator = resultString.indexOf(" : ");
+    const smiles = (separator === -1 ? resultString : resultString.slice(0, separator)).trim();
+    const rest = separator === -1 ? "" : resultString.slice(separator + 3).trim();
+
+    if (rest.toUpperCase().startsWith("ERROR")) {
+      // A reason, not a row of filter results: show it instead of nine crosses.
+      const reason = rest
+        .slice(5)
+        .replace(/^[:\s]+/, "")
+        .trim();
+      return {
+        smiles,
+        error: reason || "This entry could not be processed.",
+        results: resultArray,
+      };
+    }
+
+    const filterValues = rest.split(",").map((item) => item.trim());
 
     // The six rule filters come first, only for the enabled ones; the three scores follow.
     let currentValueIndex = 0;
@@ -508,7 +525,11 @@ const AllFiltersView = () => {
               </thead>
               <tbody className="divide-y divide-border">
                 {results.map((resultString, index) => {
-                  const { smiles, results: filterValues } = parseFilterResult(resultString);
+                  const {
+                    smiles,
+                    error: entryError,
+                    results: filterValues,
+                  } = parseFilterResult(resultString);
                   return (
                     <tr key={index} className="transition-colors hover:bg-muted">
                       <td className="sticky left-0 z-10 border-r border-border bg-card px-3 py-2 font-mono text-sm text-muted-foreground tabular-nums">
@@ -517,36 +538,45 @@ const AllFiltersView = () => {
                       <td className="sticky left-[calc(var(--spacing-12))] z-10 border-r border-border bg-card px-4 py-2 font-mono text-sm whitespace-nowrap text-foreground">
                         {smiles}
                       </td>
-                      {filterValues.map((value, filterIndex) => {
-                        const isDisabled =
-                          !!RULES[filterIndex] && !filterOptions[RULES[filterIndex]!.key];
-                        return (
-                          <td
-                            key={filterIndex}
-                            className={`px-3 py-2 text-center text-sm ${isDisabled ? "bg-muted" : ""}`}
-                          >
-                            {value === "disabled" || isDisabled ? (
-                              <span className="text-muted-foreground">Disabled</span>
-                            ) : typeof value === "boolean" ? (
-                              value ? (
-                                <Check
-                                  className="inline-block size-5 text-primary"
-                                  aria-label="Pass"
-                                />
+                      {entryError ? (
+                        <td
+                          colSpan={filterColumns.length}
+                          className="px-3 py-2 text-sm text-madder-ink"
+                        >
+                          <span className="pc-tag text-madder-ink">Not resolved</span> {entryError}
+                        </td>
+                      ) : (
+                        filterValues.map((value, filterIndex) => {
+                          const isDisabled =
+                            !!RULES[filterIndex] && !filterOptions[RULES[filterIndex]!.key];
+                          return (
+                            <td
+                              key={filterIndex}
+                              className={`px-3 py-2 text-center text-sm ${isDisabled ? "bg-muted" : ""}`}
+                            >
+                              {value === "disabled" || isDisabled ? (
+                                <span className="text-muted-foreground">Disabled</span>
+                              ) : typeof value === "boolean" ? (
+                                value ? (
+                                  <Check
+                                    className="inline-block size-5 text-primary"
+                                    aria-label="Pass"
+                                  />
+                                ) : (
+                                  <X
+                                    className="inline-block size-5 text-madder-ink"
+                                    aria-label="Fail"
+                                  />
+                                )
                               ) : (
-                                <X
-                                  className="inline-block size-5 text-madder-ink"
-                                  aria-label="Fail"
-                                />
-                              )
-                            ) : (
-                              <span className="font-mono text-foreground tabular-nums">
-                                {value === "N/A" ? "-" : value}
-                              </span>
-                            )}
-                          </td>
-                        );
-                      })}
+                                <span className="font-mono text-foreground tabular-nums">
+                                  {value === "N/A" ? "-" : value}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })
+                      )}
                     </tr>
                   );
                 })}
