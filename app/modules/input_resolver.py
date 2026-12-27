@@ -23,6 +23,7 @@ from typing import Optional
 from typing import Tuple
 from urllib.parse import quote
 
+from requests.exceptions import HTTPError
 from requests.exceptions import RequestException
 
 from app.exception_handlers import AmbiguousIdentifierException
@@ -147,6 +148,26 @@ def _record_resolution(result: ResolvedIdentifier) -> None:
         record["X-Resolved-CID"] = result.cid
 
 
+def _request_failure(value: str, input_type: str, exc: RequestException) -> Exception:
+    """Return the exception that fits a failed PubChem request.
+
+    PubChem reports an unknown identifier with HTTP 404 (PUGREST.NotFound) and a
+    malformed one with HTTP 400, both of which ``raise_for_status`` turns into an
+    HTTPError. Those say something about the input, not about the service, so
+    they must not be reported as "PubChem is unavailable".
+    """
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(exc, HTTPError) and status in (400, 404):
+        reason = (
+            f"PubChem has no compound for this {input_type}"
+            if status == 404
+            else f"PubChem could not read this {input_type}"
+        )
+        return IdentifierResolutionException(identifier=value, reason=reason)
+    logger.warning("PubChem unreachable while resolving %r: %s", value, exc)
+    return ResolverUnavailableException(identifier=value)
+
+
 def _parses_as_molecule(smiles: str) -> bool:
     """Return True when RDKit can read *smiles*."""
     from rdkit import Chem
@@ -200,8 +221,7 @@ def _resolve_via_pubchem(value: str) -> ResolvedIdentifier:
     try:
         cids = _resolver_client.get_cids(value, detected, raise_on_error=True)
     except RequestException as exc:
-        logger.warning("PubChem unreachable while resolving %r: %s", value, exc)
-        raise ResolverUnavailableException(identifier=value) from exc
+        raise _request_failure(value, input_type, exc) from exc
 
     if not cids:
         raise IdentifierResolutionException(
@@ -221,8 +241,7 @@ def _resolve_via_pubchem(value: str) -> ResolvedIdentifier:
     try:
         smiles = _resolver_client.get_smiles_by_cid(cid, raise_on_error=True)
     except RequestException as exc:
-        logger.warning("PubChem unreachable while resolving %r: %s", value, exc)
-        raise ResolverUnavailableException(identifier=value) from exc
+        raise _request_failure(value, input_type, exc) from exc
 
     if not smiles or not _parses_as_molecule(smiles):
         raise IdentifierResolutionException(

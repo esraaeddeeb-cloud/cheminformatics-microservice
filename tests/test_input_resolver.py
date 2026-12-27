@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 from requests.exceptions import ConnectTimeout
+from requests.exceptions import HTTPError
 from rdkit import Chem
 
 from app.exception_handlers import AmbiguousIdentifierException
@@ -149,6 +150,48 @@ class TestPubChemResolution:
         with pytest.raises(IdentifierResolutionException):
             resolve_identifier("Panadol")
 
+    def test_unknown_name_404_is_not_reported_as_unavailable(self, pubchem):
+        """PubChem answers an unknown identifier with 404 (PUGREST.NotFound).
+
+        raise_for_status turns that into an HTTPError, which is a
+        RequestException, so it must not be mistaken for an outage.
+        """
+        pubchem.get_cids.side_effect = HTTPError(
+            "404 Client Error: PUGREST.NotFound",
+            response=MagicMock(status_code=404),
+        )
+
+        with pytest.raises(IdentifierResolutionException):
+            resolve_identifier("Notacompoundname")
+
+    def test_malformed_identifier_400_is_not_reported_as_unavailable(self, pubchem):
+        pubchem.get_cids.side_effect = HTTPError(
+            "400 Client Error: PUGREST.BadRequest",
+            response=MagicMock(status_code=400),
+        )
+
+        with pytest.raises(IdentifierResolutionException):
+            resolve_identifier("Notacompoundname")
+
+    def test_server_error_is_reported_as_unavailable(self, pubchem):
+        pubchem.get_cids.side_effect = HTTPError(
+            "500 Server Error",
+            response=MagicMock(status_code=500),
+        )
+
+        with pytest.raises(ResolverUnavailableException):
+            resolve_identifier("Panadol")
+
+    def test_cid_lookup_404_is_not_reported_as_unavailable(self, pubchem):
+        pubchem.get_cids.return_value = ["2244"]
+        pubchem.get_smiles_by_cid.side_effect = HTTPError(
+            "404 Client Error: PUGREST.NotFound",
+            response=MagicMock(status_code=404),
+        )
+
+        with pytest.raises(IdentifierResolutionException):
+            resolve_identifier("Panadol")
+
     def test_network_failure_raises_unavailable(self, pubchem):
         pubchem.get_cids.side_effect = ConnectTimeout("timed out")
 
@@ -281,6 +324,20 @@ class TestResolveEndpoint:
 
         assert response.status_code == 422
         assert "Could not resolve" in response.json()["detail"]
+
+    def test_unknown_identifier_404_returns_422(self, pubchem):
+        pubchem.get_cids.side_effect = HTTPError(
+            "404 Client Error: PUGREST.NotFound",
+            response=MagicMock(status_code=404),
+        )
+
+        response = client.get(
+            "/latest/chem/resolve",
+            params={"identifier": "Notacompoundname"},
+        )
+
+        assert response.status_code == 422
+        assert "no compound" in response.json()["detail"]
 
     def test_pubchem_down_returns_503(self, pubchem):
         pubchem.get_cids.side_effect = ConnectTimeout("timed out")
