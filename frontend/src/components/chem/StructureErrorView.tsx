@@ -9,6 +9,7 @@ import { getErrorMessage } from "@/lib/error-messages";
 import { Button } from "@/components/ui/button";
 import { Cell, CopyButton, Switch } from "@/components/common/porcelain-ui";
 import { useRevealOnResult } from "@/hooks/useRevealOnResult";
+import UnifiedInputNote from "@/components/common/UnifiedInputNote";
 
 /** What the /chem/errors endpoint returns (the shared StructureErrorResult type is incomplete). */
 interface CheckResult {
@@ -112,6 +113,7 @@ const StructureErrorView = () => {
           ChEMBL structure curation pipeline. With fixing on, standardization rules (normalization,
           aromaticity perception and others) resolve common problems.
         </p>
+        <UnifiedInputNote />
       </Cell>
 
       <Cell id="se-results" title={done ? "Original structure" : "Results"} className="pc-t-wide">

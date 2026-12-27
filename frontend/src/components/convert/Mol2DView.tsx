@@ -90,7 +90,7 @@ const Mol2DView = () => {
           <SMILESInput
             value={smiles}
             onChange={setSmiles}
-            placeholder="Enter SMILES string (e.g., CN1C=NC2=C1C(=O)N(C(=O)N2C)C)"
+            placeholder="SMILES, name or formula"
             required
           />
           <div className="pc-row pc-actions">

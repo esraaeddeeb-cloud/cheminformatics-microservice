@@ -8,6 +8,7 @@ import { getErrorMessage } from "@/lib/error-messages";
 import { Button } from "@/components/ui/button";
 import { Cell } from "@/components/common/porcelain-ui";
 import { useRevealOnResult } from "@/hooks/useRevealOnResult";
+import UnifiedInputNote from "@/components/common/UnifiedInputNote";
 
 const getNpScoreColor = (score: number | null) => {
   if (score === null || isNaN(score)) return "text-muted-foreground";
@@ -87,6 +88,7 @@ const NPlikenessView = () => {
         <p className="pc-note">
           RDKit implementation of the method by Ertl et al., J. Cheminform. 1:8 (2008).
         </p>
+        <UnifiedInputNote />
       </Cell>
 
       <Cell

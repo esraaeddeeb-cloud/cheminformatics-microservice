@@ -190,7 +190,7 @@ interface SMILESInputProps {
 const SMILESInput = ({
   value,
   onChange,
-  placeholder = "Enter a SMILES string",
+  placeholder = "SMILES, name or formula",
   showExamples = true,
   showRecent = true,
   label = "SMILES",

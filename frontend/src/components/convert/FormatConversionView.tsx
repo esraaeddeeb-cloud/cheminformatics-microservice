@@ -754,7 +754,7 @@ const FormatConversionView = () => {
                 }
                 placeholder={
                   inputFormat === "smiles"
-                    ? "Enter SMILES notation..."
+                    ? "SMILES, name or formula"
                     : inputFormat === "iupac"
                       ? "Enter IUPAC chemical name..."
                       : "Enter SELFIES notation..."
